@@ -32,6 +32,17 @@ fn scratch() -> tempfile::TempDir {
     tempfile::tempdir_in(env!("CARGO_TARGET_TMPDIR")).unwrap()
 }
 
+/// A scratch directory for a test that times a cancel, in the system's temporary directory
+/// rather than under the target directory. Between the cancel and the return, the build reads
+/// its spill files back and deletes its work directory, so a target directory on a network
+/// volume puts that volume's latency into the measurement: with the target on a busy NAS disk
+/// image, the same binary under the same CPU load took 186 to 1,563 ms from cancel to return,
+/// all of the excess spent waiting on reads and deletes, and 2 to 122 ms with the files on the
+/// local disk.
+fn timed_scratch() -> tempfile::TempDir {
+    tempfile::tempdir().unwrap()
+}
+
 // ---------------------------------------------------------------------------------------
 // Files.
 // ---------------------------------------------------------------------------------------
@@ -687,7 +698,7 @@ fn huge_cell_file(dir: &Path, bytes: u64) -> PathBuf {
 
 #[test]
 fn cancel_inside_one_huge_cell_is_quick() {
-    let dir = scratch();
+    let dir = timed_scratch();
     let src = huge_cell_file(dir.path(), 64 << 20);
     for phase in [Phase::Scan, Phase::Tiles] {
         let flag = CancelFlag::new();
@@ -733,7 +744,7 @@ fn cancel_inside_one_huge_cell_is_quick() {
 
 #[test]
 fn cancel_during_publish_is_quick() {
-    let dir = scratch();
+    let dir = timed_scratch();
     let src = write_source(dir.path(), "a.bin", &file_of(Kind::Strict));
     let flag = CancelFlag::new();
     let opts = IndexOptions {
@@ -759,7 +770,7 @@ fn cancel_during_publish_is_quick() {
 
 #[test]
 fn cancel_while_waiting_for_lock() {
-    let dir = scratch();
+    let dir = timed_scratch();
     let src = write_source(dir.path(), "a.bin", &file_of(Kind::Strict));
     let index = dir.path().join("a.idx");
     let holder = IndexLock::acquire(&index, || {}).unwrap();
@@ -932,7 +943,7 @@ fn instance_heavy_file(dir: &Path, instances: usize, tiled_shapes: u64) -> PathB
 /// instances is read back for tiling ends the build at once and leaves nothing.
 #[test]
 fn cancel_in_hierarchy_and_in_a_read_back_is_quick() {
-    let dir = scratch();
+    let dir = timed_scratch();
     let src = instance_heavy_file(dir.path(), 7_000_000, 70_000);
     for phase in [Phase::Hierarchy, Phase::Tiles] {
         let flag = CancelFlag::new();
