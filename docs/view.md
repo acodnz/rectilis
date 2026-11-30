@@ -95,8 +95,10 @@ refused with the field named.
   counts what is left and nothing of the hidden cell, and a cell left with nothing to draw is not
   boxed. A box has the extent of what is left of its cell, its own shapes and texts and the cells
   below it that are still drawn, so a cell that is mostly a hidden one is boxed as small as what
-  it still draws, and the viewer fits the view to that extent too. A name the file does not hold
-  is refused.
+  it still draws, and the viewer fits the view to that extent too, when a top is shown and on Fit.
+  A top that the hidden cells leave with nothing to draw has no such extent; the viewer then fits
+  its stored box, so that the view stays on the layout and showing a cell again brings it back
+  where it was. A name the file does not hold is refused.
 - `grid` is lines `step` database units apart through `origin` (default `[0, 0]`), drawn over the
   layout in grey and what the viewer snaps a ruler to. Lines closer than 8 pixels are not drawn
   (`rectilis_index::style::grid_lines`).

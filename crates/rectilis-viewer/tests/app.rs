@@ -3348,6 +3348,35 @@ fn fitting_a_view_with_a_hidden_cell_fits_what_is_left() {
     assert!(seen.max.x < whole.max.x, "{seen:?} against {whole:?}");
 }
 
+/// The fit a new top is given is of what the hidden cells leave of it too, not its stored box:
+/// with MID hidden in `texts`, showing TOP as the top frames (0, 0) to (500, 500) without Fit.
+#[test]
+fn a_new_top_with_a_hidden_cell_is_fitted_to_what_is_left() {
+    let dir = scratch();
+    let file = gds_case(dir.path(), "texts");
+    let Some(mut w) = window(args(Some(file), Some(dir.path().join("texts.rctidx")))) else {
+        return;
+    };
+    w.settle();
+    let whole = w.app().top_bbox().expect("the top's box");
+    let top = w.app().shape().expect("a top").top;
+    w.app_mut().hide_cell("MID".into());
+    w.h.step();
+    w.app_mut().show_as_top(top);
+    w.h.step();
+    w.h.step();
+    let left = Rect {
+        min: Point::new(0, 0),
+        max: Point::new(500, 500),
+    };
+    let seen = w.app().camera().visible();
+    assert!(
+        seen.contains(left.min) && seen.contains(left.max),
+        "{seen:?}"
+    );
+    assert!(seen.max.x < whole.max.x, "{seen:?} against {whole:?}");
+}
+
 /// `#` shows the grid and the view keeps it; hiding a cell is in the view; Back returns the view
 /// before each change and Forward the one after, byte for byte; a view looking into a placement
 /// is let go of one level at a time by `U`.

@@ -1116,7 +1116,8 @@ impl ViewerApp {
 
     /// The box of a cell as the view draws it: what the hidden cells leave of it
     /// ([`HiddenCells::visible_bbox`]), or its stored box when the view hides nothing that
-    /// changes it, hides the cell itself, or the index is not ready.
+    /// changes it, hides the cell itself or leaves it nothing to draw (an empty view has nothing
+    /// to frame, and the stored box keeps it on the layout), or the index is not ready.
     fn cell_extent(&self, id: CellId) -> Option<Rect> {
         let o = self.open.as_ref()?;
         let src = o.source.as_ref()?;
@@ -1901,13 +1902,6 @@ impl ViewerApp {
                         o.moved = false;
                         o.fitted = None;
                     }
-                    if !o.moved
-                        && let Some(bbox) = src.cell_bbox(top)
-                        && o.fitted != Some(bbox)
-                    {
-                        o.fitted = Some(bbox);
-                        self.pending_fit = Some(bbox);
-                    }
                 }
                 Err(e) => {
                     let total = self.args.budget.total;
@@ -1927,6 +1921,17 @@ impl ViewerApp {
         // The scheduler forgets the view with a new source or top; it is handed the view again.
         self.last_view = None;
         self.refresh_filter();
+        // A view the user has not moved follows the top's box, as the view draws it: what the
+        // hidden cells leave of it, so the filter is made first.
+        let fit = top.and_then(|top| self.cell_extent(top));
+        let Some(o) = self.open.as_mut() else { return };
+        if !o.moved
+            && let Some(bbox) = fit
+            && o.fitted != Some(bbox)
+        {
+            o.fitted = Some(bbox);
+            self.pending_fit = Some(bbox);
+        }
     }
 
     // -----------------------------------------------------------------------------------
