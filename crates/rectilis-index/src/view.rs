@@ -952,15 +952,27 @@ pub fn full_path(file: &Path) -> String {
 /// `path` as a view document writes it. On Windows the parts are joined with `/` and the `\\?\`
 /// prefix that canonicalising adds is dropped, so a relative path written there opens on macOS
 /// and Linux; elsewhere a `\\` is part of a file name and the path is kept as it is.
+///
+/// Every path a view document holds, and every path a client opens from one, has this form, so a
+/// test that compares one with a path the operating system gives (`fs::canonicalize`, say) puts
+/// that path through this first.
 pub fn portable_path(path: &Path) -> String {
-    let text = path.display().to_string();
-    if cfg!(windows) {
-        text.strip_prefix(r"\\?\")
-            .unwrap_or(&text)
-            .replace('\\', "/")
-    } else {
-        text
+    portable_text(&path.display().to_string(), cfg!(windows))
+}
+
+/// [`portable_path`] over the text of a path, told whether it is a Windows path rather than taking
+/// that from the build, so the Windows form is tested on every system. A verbatim share
+/// (`\\?\UNC\server\share`) becomes the share's ordinary name (`//server/share`), not a relative
+/// path that starts at a folder named `UNC`.
+fn portable_text(text: &str, windows: bool) -> String {
+    if !windows {
+        return text.to_string();
     }
+    let plain = match text.strip_prefix(r"\\?\UNC\") {
+        Some(share) => format!(r"\\{share}"),
+        None => text.strip_prefix(r"\\?\").unwrap_or(text).to_string(),
+    };
+    plain.replace('\\', "/")
 }
 
 // ---------------------------------------------------------------------------------------
@@ -1488,6 +1500,29 @@ impl TryFrom<Doc> for View {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    /// What `fs::canonicalize` gives on Windows - a verbatim drive path or share - is written as
+    /// the drive or share's ordinary name with `/` between the parts; elsewhere a `\` is part of a
+    /// file name and nothing changes.
+    #[test]
+    fn a_windows_path_is_written_with_slashes_and_no_verbatim_prefix() {
+        let cases = [
+            (
+                r"\\?\D:\a\rectilis\target\tmp\.tmpukoULP\boxes_layers.gds",
+                "D:/a/rectilis/target/tmp/.tmpukoULP/boxes_layers.gds",
+            ),
+            (r"D:\a\chip.gds", "D:/a/chip.gds"),
+            (r"\\?\UNC\server\share\chip.gds", "//server/share/chip.gds"),
+            (r"\\server\share\chip.gds", "//server/share/chip.gds"),
+            (r"rev\chip.gds", "rev/chip.gds"),
+            ("D:/a/chip.gds", "D:/a/chip.gds"),
+        ];
+        for (given, written) in cases {
+            assert_eq!(portable_text(given, true), written, "{given}");
+        }
+        assert_eq!(portable_text(r"odd\name.gds", false), r"odd\name.gds");
+        assert_eq!(portable_text(r"\\?\D:\x", false), r"\\?\D:\x");
+    }
 
     fn sample() -> View {
         View {

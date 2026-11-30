@@ -28,7 +28,9 @@ use rectilis_index::locate::{Found, point_span};
 use rectilis_index::model::LayerKey;
 use rectilis_index::pick::{RepCopy, Target};
 use rectilis_index::style::{DEPTH_CUT, FIRST_ONLY, SECOND_ONLY, SHARED_DIM, SIDE_FILL_ALPHA};
-use rectilis_index::view::{Depth, LayerView, Measure, Show, View, ViewEntry, ViewList};
+use rectilis_index::view::{
+    Depth, LayerView, Measure, Show, View, ViewEntry, ViewList, full_path, portable_path,
+};
 use rectilis_viewer::app::{
     BACKGROUND, FIT_MARGIN, OUTLINE, PLACEMENTS, SELECTED, ViewerApp, ViewerArgs, ZOOM_BOX_MIN,
 };
@@ -2967,7 +2969,7 @@ fn a_second_layout_of_other_bytes_is_warned_of_as_the_first_is() {
     assert!(
         warnings.len() == 1
             && warnings[0].contains("other bytes")
-            && warnings[0].contains(&second.display().to_string()),
+            && warnings[0].contains(&portable_path(&second)),
         "{warnings:?}"
     );
 }
@@ -3094,14 +3096,8 @@ fn bookmarks_are_added_named_walked_and_deleted() {
     a.views = Some(list);
     let Some(mut w) = window(a) else { return };
     w.settle();
-    assert_eq!(
-        w.app().path(),
-        Some(
-            fs::canonicalize(dir.path().join("boxes_layers.gds"))
-                .unwrap()
-                .as_path()
-        )
-    );
+    let opened = full_path(&dir.path().join("boxes_layers.gds"));
+    assert_eq!(w.app().path(), Some(Path::new(&opened)));
     assert_eq!(w.app().bookmarks().current, Some(0));
     assert_eq!(window_now(&w), third);
     assert!(w.app().view_warnings().is_empty());
@@ -3159,17 +3155,15 @@ fn a_bookmark_of_other_bytes_or_another_file_says_so() {
 
     w.app_mut().step_bookmark(true);
     w.settle();
-    // Read from a list, a path is the list's folder in full, links followed.
-    let second = fs::canonicalize(&second).unwrap();
-    assert_eq!(w.app().path(), Some(second.as_path()));
+    // Read from a list, a path is the list's folder in full, links followed, in the form a view
+    // document writes.
+    let second = full_path(&second);
+    assert_eq!(w.app().path(), Some(Path::new(&second)));
     assert!(w.app().view_warnings().is_empty());
 
     w.app_mut().step_bookmark(true);
     w.settle();
-    assert_eq!(
-        w.app().path(),
-        Some(fs::canonicalize(&first).unwrap().as_path())
-    );
+    assert_eq!(w.app().path(), Some(Path::new(&full_path(&first))));
     assert!(w.app().view_warnings().is_empty());
 
     let doc = dir.path().join("one.view.json");
