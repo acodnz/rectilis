@@ -2,7 +2,7 @@
 use rectilis_geom::{Point, Rect};
 use rectilis_index::IndexError;
 use rectilis_index::model::Control;
-use rectilis_index::rtree::{LEAF, Node, build, hilbert_sort, search};
+use rectilis_index::rtree::{LEAF, Node, build, hilbert_sort, rects_up, search};
 use zerocopy::little_endian::{I64, U32};
 
 struct Rng(u64);
@@ -193,4 +193,31 @@ fn inner_node_with_too_many_children_is_corrupt() {
     nodes.push(node(0, 40));
     let r = search(&nodes, 10, &ALL, &mut |_, _| Control::Continue);
     assert!(matches!(r, Err(IndexError::Corrupt { .. })));
+}
+
+/// The boxes of a tree with cells left out are `Corrupt` where its children are out of place,
+/// as a search of it is: a node given no box would be passed over, and what is below it hidden.
+#[test]
+fn boxes_of_a_node_with_children_out_of_place_are_corrupt() {
+    let r = rect_at(0, 0);
+    let good = [node(0, 1 | LEAF), node(1, 1 | LEAF), node(0, 2)];
+    assert_eq!(
+        rects_up(&good, &[Some(r), None]).unwrap(),
+        [Some(r), None, Some(r)]
+    );
+    for nodes in [
+        vec![node(0, 1)],
+        vec![node(0, 1 | LEAF), node(1, 1)],
+        vec![node(0, 1 | LEAF), node(0, 40)],
+    ] {
+        let r = rects_up(&nodes, &[Some(r)]);
+        assert!(matches!(r, Err(IndexError::Corrupt { .. })), "{r:?}");
+    }
+}
+
+fn rect_at(x: i64, y: i64) -> Rect {
+    Rect {
+        min: Point::new(x, y),
+        max: Point::new(x + 10, y + 10),
+    }
 }

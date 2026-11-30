@@ -2493,3 +2493,211 @@ fn a_box_covers_only_what_hiding_leaves() {
         .sum();
     assert_eq!(area, 400 * 100 * 100);
 }
+
+/// Everything a query sends, each item as text and sorted, so that two queries that send the
+/// same things in another order compare equal.
+fn sent(out: &Out) -> Vec<String> {
+    let mut v: Vec<String> = out
+        .shapes
+        .iter()
+        .flat_map(|(k, shapes)| shapes.iter().map(move |s| format!("{k:?} {s:?}")))
+        .chain(out.boxes.iter().map(|b| format!("{b:?}")))
+        .chain(out.dens.iter().map(|d| format!("{d:?}")))
+        .chain(out.grids.iter().map(|g| format!("{g:?}")))
+        .collect();
+    v.sort();
+    v
+}
+
+/// Holds a file with `hide` hidden to answering as `deleted`, the same file with every placement
+/// of those cells deleted (and the cells kept, so that every cell has the same id in both): each
+/// cell's box with the set left out is its stored box in `deleted`, and the queries of `TOP` at
+/// each feature size and level of detail send the same things.
+fn answers_as_if_deleted(
+    kept: &Built,
+    deleted: &Built,
+    hide: &[&str],
+    views: &[(u64, QueryOptions)],
+) {
+    let names: Vec<String> = hide.iter().map(|n| n.to_string()).collect();
+    let hidden = HiddenCells::of_names(&kept.idx, &names).unwrap();
+    for id in 0..kept.idx.cell_count() {
+        let id = CellId(id);
+        let name = kept.idx.cell(id).unwrap().name.to_string();
+        assert_eq!(deleted.idx.cell_by_name(&name), Some(id), "{name}");
+        if hide.contains(&name.as_str()) {
+            continue;
+        }
+        assert_eq!(
+            hidden.visible_bbox(&kept.idx, id).unwrap(),
+            deleted.idx.cell(id).unwrap().bbox,
+            "{name}"
+        );
+    }
+    let ctx = QueryContext {
+        hidden: Some(&hidden),
+        ..QueryContext::default()
+    };
+    for (min_feature, opts) in views {
+        let (out, _) = run_with(
+            &kept.idx,
+            &top_query(&kept.idx, *min_feature, None),
+            opts,
+            ctx,
+        );
+        let (want, _) = run(
+            &deleted.idx,
+            &top_query(&deleted.idx, *min_feature, None),
+            opts,
+        );
+        assert_eq!(sent(&out), sent(&want), "at {min_feature} with {opts:?}");
+    }
+}
+
+/// The views `answers_as_if_deleted` is held to: everything drawn, copies boxed, R-tree nodes
+/// summarised and the whole level of detail.
+fn every_view(min_features: &[u64]) -> Vec<(u64, QueryOptions)> {
+    let mut v = vec![(0, QueryOptions::default())];
+    for &f in min_features {
+        v.push((
+            f,
+            QueryOptions {
+                lod_node_px: 0,
+                lod_raster_px: 0,
+                ..QueryOptions::with_lod()
+            },
+        ));
+        v.push((
+            f,
+            QueryOptions {
+                lod_raster_px: 0,
+                ..QueryOptions::with_lod()
+            },
+        ));
+        v.push((f, QueryOptions::with_lod()));
+    }
+    v
+}
+
+/// SHELL (a 100 square of its own, and BIG, 4,000 across, at its origin) as a cell whose box hiding
+/// BIG shrinks, and BIG; with `big` false, SHELL does not place BIG.
+fn shell_and_big(big: bool) -> Vec<Cell> {
+    let mut shell = vec![rectangle(2, 0, 0, 100, 100)];
+    if big {
+        shell.push(place("BIG", pt(0, 0), None));
+    }
+    vec![
+        cell("SHELL", shell),
+        cell("BIG", vec![rectangle(3, 0, 0, 4_000, 4_000)]),
+    ]
+}
+
+/// A turned, a mirrored and a turned and mirrored placement of a cell whose box hiding shrank, and
+/// a regular array of it, are boxed as the same placements of the cell without what was hidden.
+#[test]
+fn turned_mirrored_and_arrayed_copies_of_a_shrunk_cell_answer_as_if_deleted() {
+    let file = |big: bool| {
+        let grid = Repetition::Grid {
+            cols: 3,
+            rows: 2,
+            col_step: pt(10_000, 0),
+            row_step: pt(0, 10_000),
+        };
+        let mut cells = vec![cell(
+            "TOP",
+            vec![
+                oriented("SHELL", pt(50_000, 0), false, 90.0, None),
+                oriented("SHELL", pt(0, 50_000), true, 0.0, None),
+                oriented("SHELL", pt(50_000, 50_000), true, 270.0, None),
+                oriented("SHELL", pt(100_000, 0), false, 180.0, Some(grid)),
+            ],
+        )];
+        cells.extend(shell_and_big(big));
+        build_bytes(&bytes_of(&library(cells)), &IndexOptions::default())
+    };
+    let (kept, deleted) = (file(true), file(false));
+    let top = cell_named(&kept.idx, "TOP");
+    let hidden = HiddenCells::of_names(&kept.idx, &["BIG".into()]).unwrap();
+    // The 100 square turned 90 is (-100, 0) to (0, 100), mirrored (0, -100) to (100, 0), both
+    // (-100, -100) to (0, 0), and turned 180 that too, from (100,000, 0) and on 10,000 apart.
+    assert_eq!(
+        hidden.visible_bbox(&kept.idx, top).unwrap(),
+        Some(rect(0, -100, 120_000, 50_000))
+    );
+    answers_as_if_deleted(
+        &kept,
+        &deleted,
+        &["BIG"],
+        &every_view(&[10, 500, 2_500, 20_000]),
+    );
+}
+
+/// The build cuts an explicit repetition of more than 2^18 offsets into pieces and places each
+/// piece in TOP's R-tree by the box of the whole repetition. A cell hidden beside it has TOP's
+/// tree boxed again, and each piece is still boxed as the whole, so that a leaf holding a short
+/// piece is summarised, or not, as it would be in the file with the hidden placement deleted.
+#[test]
+fn a_cut_repetition_beside_a_hidden_cell_answers_as_if_deleted() {
+    let long = 8 * (1 << 18) + 5;
+    let file = |hidden: bool| {
+        let offsets: Vec<Point> = (0..long).map(|i| pt(i * 10, 0)).collect();
+        let mut top = vec![place(
+            "LEAF",
+            pt(0, 0),
+            Some(Repetition::Explicit { offsets }),
+        )];
+        // Single placements along the row, so that TOP has an R-tree and the pieces share leaves.
+        top.extend((0..300).map(|n| place("LEAF", pt(n * 9_000, 1_000), None)));
+        if hidden {
+            top.push(place("H", pt(2_621_000, 50_000), None));
+        }
+        build_bytes(
+            &bytes_of(&library(vec![
+                cell("TOP", top),
+                cell("LEAF", vec![rectangle(1, 0, 0, 5, 5)]),
+                cell("H", vec![rectangle(2, 0, 0, 100, 100)]),
+            ])),
+            &IndexOptions::default(),
+        )
+    };
+    let (kept, deleted) = (file(true), file(false));
+    let top = cell_named(&kept.idx, "TOP");
+    assert!(!kept.idx.node_summaries(top).unwrap().is_empty());
+    answers_as_if_deleted(
+        &kept,
+        &deleted,
+        &["H"],
+        &every_view(&[1_000, 100_000, 1_000_000, 3_000_000]),
+    );
+}
+
+/// With cells hidden, the leaf blocks a region search reads are picked by what each leaf still
+/// holds: a region inside the top's box that meets only BIG, which is hidden, reads none of TOP's
+/// blocks, although their stored boxes, which hold BIG, meet it.
+#[test]
+fn a_region_meeting_only_hidden_cells_reads_no_block() {
+    let file = |big: bool| {
+        let mut top: Vec<Element> = (0..400)
+            .map(|n| place("SHELL", pt(n * 10_000, 0), None))
+            .collect();
+        top.push(rectangle(1, -10_000, 0, 100, 5_000));
+        let mut cells = vec![cell("TOP", top)];
+        cells.extend(shell_and_big(big));
+        build_bytes(&bytes_of(&library(cells)), &IndexOptions::default())
+    };
+    let (kept, deleted) = (file(true), file(false));
+    let hidden = HiddenCells::of_names(&kept.idx, &["BIG".into()]).unwrap();
+    let ctx = QueryContext {
+        hidden: Some(&hidden),
+        ..QueryContext::default()
+    };
+    let region = Some(rect(0, 200, 4_000_000, 3_000));
+    let opts = QueryOptions::default();
+    let (plain, ps) = run(&kept.idx, &top_query(&kept.idx, 0, region), &opts);
+    assert!(ps.blocks_inflated > 0, "{ps:?}");
+    assert!(!plain.shapes.is_empty());
+    let (out, s) = run_with(&kept.idx, &top_query(&kept.idx, 0, region), &opts, ctx);
+    let (want, ds) = run(&deleted.idx, &top_query(&deleted.idx, 0, region), &opts);
+    assert_eq!(sent(&out), sent(&want));
+    assert_eq!((s.blocks_inflated, ds.blocks_inflated), (0, 0), "{s:?}");
+}

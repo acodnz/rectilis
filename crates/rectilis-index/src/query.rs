@@ -1031,7 +1031,10 @@ fn own_bbox(index: &Index, id: CellId) -> Result<Option<Rect>, IndexError> {
 /// for a cell with node summaries, its R-tree again with each placement taken out counted out of
 /// its leaf's summary as the build counts one in (its copies, and one copy's box area times
 /// them), each placement whose box shrank counted with its new area, each leaf's box made from
-/// the placements it still holds, and all of it summed and joined up the tree.
+/// the placements it still holds, and all of it summed and joined up the tree. The pieces of an
+/// explicit repetition the build cut up give every leaf they are in the box of the whole
+/// repetition, as the build places them, so that the tree is the one a file without the left-out
+/// cells would have.
 fn placed_without(
     index: &Index,
     id: CellId,
@@ -1049,7 +1052,19 @@ fn placed_without(
     let union = |a: Option<Rect>, b: Rect| Some(a.map_or(b, |a| a.union(&b)));
     let mut extent: Option<Rect> = None;
     let mut leaf_sums = Vec::with_capacity(stored.len().min(leaves as usize));
-    let mut leaf_rects = Vec::with_capacity(leaf_sums.capacity());
+    let mut leaf_rects: Vec<Option<Rect>> = vec![None; leaves as usize];
+    // The repetition the instances read last belong to: its child, the hull of its pieces so far
+    // and the leaves they are in, from the first to the last.
+    let mut group: Option<(CellId, Rect, usize, usize)> = None;
+    let close = |group: Option<(CellId, Rect, usize, usize)>, rects: &mut [Option<Rect>]| {
+        if let Some((_, hull, from, to)) = group
+            && to > from
+        {
+            for r in &mut rects[from..=to] {
+                *r = union(*r, hull);
+            }
+        }
+    };
     for k in 0..leaves {
         let (mut placements, mut area) = match stored.get(k as usize) {
             Some(s) => (s.placements.get(), s.area.get()),
@@ -1061,7 +1076,7 @@ fn placed_without(
                 });
             }
         };
-        let mut rect: Option<Rect> = None;
+        let slot = k as usize;
         let mut failure: Option<IndexError> = None;
         let mut each = |inst: &Instance| -> Result<(), IndexError> {
             let copies = inst.rep.as_ref().map_or(1, Rep::count);
@@ -1094,7 +1109,18 @@ fn placed_without(
                         .cell(id)
                         .map_or_else(|_| String::new(), |c| c.name.to_string()),
                 })?;
-            rect = union(rect, exp);
+            leaf_rects[slot] = union(leaf_rects[slot], exp);
+            // A piece of the repetition before joins its hull; anything else starts another.
+            match &mut group {
+                Some((child, hull, _, to)) if inst.continues && *child == inst.child => {
+                    *hull = hull.union(&exp);
+                    *to = slot;
+                }
+                _ => close(
+                    group.replace((inst.child, exp, slot, slot)),
+                    &mut leaf_rects,
+                ),
+            }
             // A cell with no geometry is walked to as a point, but gives its parent no box.
             if now.is_some() {
                 extent = union(extent, exp);
@@ -1115,12 +1141,16 @@ fn placed_without(
             placements: U64::new(placements),
             area: U64::new(area),
         });
-        leaf_rects.push(rect);
     }
-    let tree = (!stored.is_empty()).then(|| LeftTree {
-        sums: rtree::sum_up(nodes, &leaf_sums),
-        rects: rtree::rects_up(nodes, &leaf_rects),
-    });
+    close(group, &mut leaf_rects);
+    let tree = if stored.is_empty() {
+        None
+    } else {
+        Some(LeftTree {
+            sums: rtree::sum_up(nodes, &leaf_sums),
+            rects: rtree::rects_up(nodes, &leaf_rects)?,
+        })
+    };
     Ok((extent, tree))
 }
 
@@ -3474,7 +3504,9 @@ impl<'a> Walker<'a> {
         Ok(())
     }
 
-    /// Counts the ghost instances of a cell visit and picks the leaf blocks to read.
+    /// Counts the ghost instances of a cell visit and picks the leaf blocks to read. With cells
+    /// left out, a leaf is picked by the box of the placements it still holds: the stored boxes
+    /// hold those, so the search by them finds every leaf that box meets and some it does not.
     fn leaf_blocks(
         &mut self,
         id: CellId,
@@ -3488,14 +3520,32 @@ impl<'a> Walker<'a> {
         if leaves == 0 {
             return Ok(Box::new(std::iter::empty()));
         }
+        // Leaf `k` of the tree is node `k`; a leaf left with nothing, or nothing in the region,
+        // is not read.
+        let left = self.ctx.hidden.and_then(|h| h.tree(id));
+        let meets = move |k: u32, cr: Option<&Rect>| {
+            left.is_none_or(|t| {
+                t.rects
+                    .get(k as usize)
+                    .copied()
+                    .flatten()
+                    .is_some_and(|r| cr.is_none_or(|cr| r.intersects(cr)))
+            })
+        };
         let Some(cr) = cr.filter(|_| leaves > 1) else {
-            return Ok(Box::new(0..leaves));
+            if left.is_none() {
+                return Ok(Box::new(0..leaves));
+            }
+            let found: Vec<u32> = (0..leaves).filter(|&k| meets(k, cr)).collect();
+            return Ok(Box::new(found.into_iter()));
         };
         let nodes = idx.instance_tree(id)?;
         let items = idx.instance_item_count(id)?;
         let mut found = Vec::new();
         rtree::search(nodes, items, cr, &mut |leaf, _| {
-            found.push(leaf);
+            if meets(leaf, Some(cr)) {
+                found.push(leaf);
+            }
             Control::Continue
         })?;
         if found.iter().any(|&k| k >= leaves) {
