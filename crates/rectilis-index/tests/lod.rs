@@ -1795,7 +1795,8 @@ fn run_with(
 /// A hidden cell is in no answer, by itself or inside a summary. At 4,000 units to the pixel each
 /// MID is a box, which stands for the placement of MID and is there as it is with nothing
 /// hidden; at 1,000 each MID is walked and its leaves summarised, and hiding the leaves leaves
-/// MID's own rectangle and nothing of theirs.
+/// MID's own rectangle and nothing of theirs: a box of that rectangle at 1,000, which it is then
+/// under a pixel of, and the rectangle itself at 10.
 #[test]
 fn a_hidden_cell_reaches_no_summary() {
     let b = build_bytes(&lattice(2, 640), &IndexOptions::default());
@@ -1820,7 +1821,19 @@ fn a_hidden_cell_reaches_no_summary() {
     let near = top_query(&b.idx, 1_000, None);
     let (seen, _) = run(&b.idx, &near, &lod);
     assert_eq!(leaf_total(&b.idx, &seen), 4 * 640);
+    // What LEAF leaves of a MID is its own 40 square, under a pixel at 1,000 units: each MID is a
+    // box of that square, as in a file with the leaves deleted, and nothing of a leaf.
     let out = run_in(&b.idx, &near, &lod, ctx);
+    assert_eq!(boxed(&out, mid), 4, "{:?}", out.boxes);
+    for c in &out.boxes {
+        assert_eq!(
+            (c.cell, c.bbox.width(), c.bbox.height()),
+            (mid, 40, 40),
+            "{c:?}"
+        );
+    }
+    // At 10 units to the pixel each MID is walked: its rectangle is drawn and no leaf.
+    let out = run_in(&b.idx, &top_query(&b.idx, 10, None), &lod, ctx);
     assert_eq!(leaf_total(&b.idx, &out), 0, "{:?}", out.boxes);
     assert!(out.boxes.is_empty(), "{:?}", out.boxes);
     assert_eq!(
@@ -2258,13 +2271,23 @@ fn hiding_a_leaf_keeps_the_level_of_detail() {
         density_count(&out, layer(3)) + shape_count(&out, layer(3)),
         0
     );
-    // Hiding LEAF and FILL leaves each MID its own rectangle and no summary.
+    // Hiding LEAF and FILL leaves each MID its own rectangle and no summary: a box of that 40
+    // square at 1,000 units to the pixel, and the rectangle drawn at 10.
     let both = HiddenCells::of_names(&b.idx, &["FILL".into(), "LEAF".into()]).unwrap();
     let ctx = QueryContext {
         hidden: Some(&both),
         ..QueryContext::default()
     };
     let (out, _) = run_with(&b.idx, &q, &lod, ctx);
+    assert_eq!(placed(&out), 0);
+    let mid = cell_named(&b.idx, "MID");
+    assert_eq!(boxed(&out, mid), 4, "{:?}", out.boxes);
+    assert!(
+        out.boxes
+            .iter()
+            .all(|c| c.bbox.width() == 40 && c.bbox.height() == 40)
+    );
+    let (out, _) = run_with(&b.idx, &top_query(&b.idx, 10, None), &lod, ctx);
     assert_eq!(placed(&out), 0);
     assert_eq!(
         shape_count(&out, layer(2)) + density_count(&out, layer(2)),
@@ -2370,4 +2393,103 @@ fn a_cell_of_hidden_cells_alone_is_not_boxed() {
     };
     let (out, _) = run_with(&b.idx, &q, &lod, ctx);
     assert!(out.boxes.is_empty(), "{:?}", out.boxes);
+}
+
+/// What a hidden cell leaves of the box of the cells above it: a box covers what is drawn and no
+/// more, whether it is a copy of a cell or a summary of an R-tree node, and the extent of a cell
+/// with the set left out is its own shapes and what is left below it.
+#[test]
+fn a_box_covers_only_what_hiding_leaves() {
+    // 400 SHELLs placed one by one, so TOP has an R-tree; each SHELL is a 100 square of its own
+    // and a BIG 4,000 across, which is all of its stored box but that square.
+    let mut top = Vec::new();
+    for n in 0..400 {
+        top.push(place(
+            "SHELL",
+            pt((n % 20) * 10_000, (n / 20) * 10_000),
+            None,
+        ));
+    }
+    let b = build_bytes(
+        &bytes_of(&library(vec![
+            cell("TOP", top),
+            cell(
+                "SHELL",
+                vec![rectangle(2, 0, 0, 100, 100), place("BIG", pt(0, 0), None)],
+            ),
+            cell("BIG", vec![rectangle(3, 0, 0, 4_000, 4_000)]),
+        ])),
+        &IndexOptions::default(),
+    );
+    let (top, shell, big) = (
+        cell_named(&b.idx, "TOP"),
+        cell_named(&b.idx, "SHELL"),
+        cell_named(&b.idx, "BIG"),
+    );
+    assert_eq!(
+        b.idx.cell(shell).unwrap().bbox,
+        Some(rect(0, 0, 4_000, 4_000))
+    );
+    let none = HiddenCells::new(&b.idx, &[]).unwrap();
+    assert_eq!(
+        none.visible_bbox(&b.idx, shell).unwrap(),
+        Some(rect(0, 0, 4_000, 4_000))
+    );
+    let hidden = HiddenCells::of_names(&b.idx, &["BIG".into()]).unwrap();
+    assert_eq!(hidden.visible_bbox(&b.idx, big).unwrap(), None);
+    assert_eq!(
+        hidden.visible_bbox(&b.idx, shell).unwrap(),
+        Some(rect(0, 0, 100, 100))
+    );
+    let shown = rect(0, 0, 190_100, 190_100);
+    assert_eq!(hidden.visible_bbox(&b.idx, top).unwrap(), Some(shown));
+
+    let ctx = QueryContext {
+        hidden: Some(&hidden),
+        ..QueryContext::default()
+    };
+    let hull = |out: &Out| {
+        out.boxes
+            .iter()
+            .map(|c| c.bbox)
+            .reduce(|a, c| a.union(&c))
+            .expect("the query boxes something")
+    };
+    // At 2,500 units to the pixel a SHELL is under two pixels either way: each copy is a box.
+    let copies = QueryOptions {
+        lod_node_px: 0,
+        lod_raster_px: 0,
+        ..QueryOptions::with_lod()
+    };
+    let q = top_query(&b.idx, 2_500, None);
+    let (plain, _) = run(&b.idx, &q, &copies);
+    assert_eq!(hull(&plain), rect(0, 0, 194_000, 194_000));
+    let (out, _) = run_with(&b.idx, &q, &copies, ctx);
+    assert_eq!(boxed(&out, shell), 400);
+    for c in &out.boxes {
+        assert_eq!((c.bbox.width(), c.bbox.height()), (100, 100), "{c:?}");
+        assert_eq!(c.child_area, 100 * 100, "{c:?}");
+    }
+    assert_eq!(hull(&out), shown);
+    // With the node summaries on, a node's box is the placements it still holds, as they are: at
+    // 10,000 units to the pixel a node of TOP's tree is a few pixels across.
+    let nodes = QueryOptions {
+        lod_raster_px: 0,
+        ..QueryOptions::with_lod()
+    };
+    let q = top_query(&b.idx, 10_000, None);
+    let (plain, ps) = run(&b.idx, &q, &nodes);
+    assert!(ps.nodes_summarised > 0, "{ps:?}");
+    assert_eq!(hull(&plain), rect(0, 0, 194_000, 194_000));
+    let (out, s) = run_with(&b.idx, &q, &nodes, ctx);
+    assert!(s.nodes_summarised > 0, "{s:?}");
+    assert_eq!(hull(&out), shown);
+    let placed: u64 = out.boxes.iter().map(|c| c.count).sum();
+    assert_eq!(placed, 400);
+    let area: u64 = out
+        .boxes
+        .iter()
+        .map(|c| c.area.unwrap_or(c.count * 100 * 100))
+        .sum();
+    assert_eq!(area, 400 * 100 * 100);
 }

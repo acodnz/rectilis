@@ -595,11 +595,14 @@ impl PlacementSearch {
     }
 
     /// The search with every cell `hidden` leaves out not walked into: no placement inside one,
-    /// nor of one, is found.
+    /// nor of one, is found, and a placement found is boxed by what is left of the cell it places.
     pub fn leaving_out(mut self, hidden: &crate::query::HiddenCells) -> PlacementSearch {
         if hidden.leaves_out(self.target) {
             while self.pop().is_some() {}
             self.top_pending = false;
+        }
+        if let Some(b) = hidden.changed_bbox(self.target) {
+            self.target_bbox = b;
         }
         let out: Vec<CellId> = self
             .ancestors

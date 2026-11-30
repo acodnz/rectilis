@@ -3318,6 +3318,36 @@ fn bookmarks_on_a_real_layout() {
 // Moving about a hierarchy: hiding a cell, the grid, back and forward, looking out.
 // ---------------------------------------------------------------------------------------
 
+/// Hiding a cell shrinks the top's extent to what is left of it, so Fit frames what is drawn: in
+/// `texts` the top's own rectangle and two labels span (0, 0) to (500, 500), and MID, placed at
+/// x = 1,000, is the rest of its stored box.
+#[test]
+fn fitting_a_view_with_a_hidden_cell_fits_what_is_left() {
+    let dir = scratch();
+    let file = gds_case(dir.path(), "texts");
+    let Some(mut w) = window(args(Some(file), Some(dir.path().join("texts.rctidx")))) else {
+        return;
+    };
+    w.settle();
+    let whole = w.app().top_bbox().expect("the top's box");
+    assert!(whole.max.x > 500, "{whole:?}");
+    w.app_mut().hide_cell("MID".into());
+    w.h.step();
+    let left = Rect {
+        min: Point::new(0, 0),
+        max: Point::new(500, 500),
+    };
+    assert_eq!(w.app().top_bbox(), Some(left));
+    w.app_mut().run(Command::Fit);
+    w.h.step();
+    let seen = w.app().camera().visible();
+    assert!(
+        seen.contains(left.min) && seen.contains(left.max),
+        "{seen:?}"
+    );
+    assert!(seen.max.x < whole.max.x, "{seen:?} against {whole:?}");
+}
+
 /// `#` shows the grid and the view keeps it; hiding a cell is in the view; Back returns the view
 /// before each change and Forward the one after, byte for byte; a view looking into a placement
 /// is let go of one level at a time by `U`.

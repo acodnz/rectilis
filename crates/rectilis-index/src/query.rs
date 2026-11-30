@@ -781,21 +781,21 @@ pub enum Side {
 ///
 /// A query that hides cells answers as a query of a file with every placement of a hidden cell
 /// deleted would, at any level of detail: the level of detail stays on, so what it costs is what
-/// the pixels need, not the placements under the hidden cell's ancestors. Three things carry
+/// the pixels need, not the placements under the hidden cell's ancestors. Four things carry
 /// that, all worked out once here, bottom up by the stored depths, so a viewer's many tile
 /// queries share them:
 ///
 /// - A cell left with nothing to draw (no shape or text of its own, and every cell it places
 ///   hidden or left out the same way) is left out as a hidden cell is, so it is not boxed.
-/// - A cell that places a left-out cell has its R-tree node summaries again with those placements
-///   taken out, counted and boxed as the build counts them; the rest of its summaries are the
-///   stored ones.
+/// - A cell that places a left-out cell, or a cell whose box the set changed, has a box again:
+///   its own shapes and texts and what is left below it ([`HiddenCells::visible_bbox`]). A copy
+///   of it is boxed, culled and rastered by that box, so a box covers what is drawn and no more.
+/// - Such a cell has its R-tree node summaries and node boxes again too, with the left-out
+///   placements taken out and the rest boxed as they are left, counted as the build counts them;
+///   the rest of its summaries are the stored ones.
 /// - A cell's raster is the raster of what it draws with the set left out, kept in the shared
 ///   cache under the set ([`HiddenCells::raster_key`]) when the set reaches the cell, and under no
 ///   set when it does not, so a raster that does not change is shared with plain views.
-///
-/// A box still stands for a placement of a cell that is not left out, so a cell that places a
-/// hidden cell keeps its stored box, the extent the hidden cell gave it included.
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct HiddenCells {
     hidden: Vec<bool>,
@@ -806,13 +806,26 @@ pub struct HiddenCells {
     cells: Vec<CellId>,
     /// Names the set in the shared cache; 0 for an empty set.
     key: u64,
-    /// The node summaries, with the left-out placements taken out, of the cells that place one.
-    sums: HashMap<CellId, Vec<NodeSummaryRecord>>,
+    /// The box of what is left of each cell whose box the set changes; `None` for one left with
+    /// nothing that has a box (cells with no geometry alone).
+    boxes: HashMap<CellId, Option<Rect>>,
+    /// The R-tree of each cell whose placements the set changes, as it is left.
+    trees: HashMap<CellId, LeftTree>,
+}
+
+/// One cell's R-tree with a set of cells left out: per node, in node order, what it summarises and
+/// its box (`None` for a node left with no placement).
+#[derive(Clone, Debug, PartialEq, Eq)]
+struct LeftTree {
+    sums: Vec<NodeSummaryRecord>,
+    rects: Vec<Option<Rect>>,
 }
 
 impl HiddenCells {
     /// The set of `cells` in `index`. Reads the instance blocks of every cell that places a cell
-    /// left out, once, to take those placements out of its node summaries.
+    /// left out or a cell whose box that changed, once, to take those placements out of its node
+    /// summaries and boxes; where that leaves the cell a smaller box, its own shapes and texts are
+    /// read once too.
     pub fn new(index: &Index, cells: &[CellId]) -> Result<HiddenCells, IndexError> {
         let n = index.cell_count() as usize;
         let mut hidden = vec![false; n];
@@ -826,7 +839,8 @@ impl HiddenCells {
         list.sort_unstable_by_key(|c| c.0);
         let mut reaches = hidden.clone();
         let mut out = hidden.clone();
-        let mut sums = HashMap::new();
+        let mut boxes = HashMap::new();
+        let mut trees = HashMap::new();
         let mut key = 0;
         if !list.is_empty() {
             use std::hash::{Hash, Hasher};
@@ -858,10 +872,32 @@ impl HiddenCells {
                 }
                 if blank {
                     out[i as usize] = true;
-                } else if kids.iter().any(|&(c, _)| flag(&out, c))
-                    && let Some(s) = summaries_without(index, id, &out)?
+                    continue;
+                }
+                if !kids
+                    .iter()
+                    .any(|&(c, _)| flag(&out, c) || boxes.contains_key(&c))
                 {
-                    sums.insert(id, s);
+                    continue;
+                }
+                let (below, tree) = placed_without(index, id, &out, &boxes)?;
+                let stored = cell_bbox(rec);
+                // What is left below can only shrink, and the cell's own shapes are inside its
+                // stored box: when what is left still fills it, they need not be read.
+                let left = if below == stored || !own {
+                    below
+                } else {
+                    let mine = own_bbox(index, id)?;
+                    match (mine, below) {
+                        (Some(a), Some(b)) => Some(a.union(&b)),
+                        (a, b) => a.or(b),
+                    }
+                };
+                if left != stored {
+                    boxes.insert(id, left);
+                }
+                if let Some(t) = tree {
+                    trees.insert(id, t);
                 }
             }
         }
@@ -871,7 +907,8 @@ impl HiddenCells {
             out,
             cells: list,
             key,
-            sums,
+            boxes,
+            trees,
         })
     }
 
@@ -903,16 +940,42 @@ impl HiddenCells {
         self.out.get(id.0 as usize) == Some(&true)
     }
 
-    /// What the raster of `id` is kept under in the shared cache: the set's own key when the set
+    /// The box of what `id` draws with the set left out, in its own coordinates: its own shapes
+    /// and texts and what is left below it. `None` for a cell left out, and for one with no
+    /// geometry; the stored box ([`CellInfo::bbox`](crate::reader::CellInfo::bbox)) for a cell
+    /// the set does not change. This is the extent a view of `id` with these cells hidden is
+    /// fitted to, and the box a query boxes a copy of `id` with.
+    pub fn visible_bbox(&self, index: &Index, id: CellId) -> Result<Option<Rect>, IndexError> {
+        let rec = index.cell_record(id)?;
+        if self.leaves_out(id) {
+            return Ok(None);
+        }
+        Ok(self.bbox_of(id, rec))
+    }
+
+    /// The box of what is left of `id`, when the set changes it from the stored one.
+    pub(crate) fn changed_bbox(&self, id: CellId) -> Option<Option<Rect>> {
+        self.boxes.get(&id).copied()
+    }
+
+    /// [`visible_bbox`](Self::visible_bbox) of a cell not left out, given its record.
+    fn bbox_of(&self, id: CellId, rec: &CellRecord) -> Option<Rect> {
+        match self.boxes.get(&id) {
+            Some(b) => *b,
+            None => cell_bbox(rec),
+        }
+    }
+
+    /// What the shared cache keeps the raster of `id` under: the set's own key when the set
     /// reaches `id` (its raster is then not the plain one), and 0, the key of no set, when it
     /// does not.
     pub fn raster_key(&self, id: CellId) -> u64 {
         if self.reaches(id) { self.key } else { 0 }
     }
 
-    /// The node summaries of `id` with the left-out placements taken out, when it places one.
-    pub(crate) fn summaries(&self, id: CellId) -> Option<&[NodeSummaryRecord]> {
-        self.sums.get(&id).map(Vec::as_slice)
+    /// The node summaries and node boxes of `id` with the set left out, when the set changes them.
+    fn tree(&self, id: CellId) -> Option<&LeftTree> {
+        self.trees.get(&id)
     }
 
     /// The hidden cells, by id.
@@ -926,18 +989,56 @@ impl HiddenCells {
     }
 }
 
-/// The node summaries of `id` with its placements of the cells `out` marks taken out, as the
-/// build counts a placement into its leaf's summary (its copies, and one copy's box area times
-/// them), and summed up the tree again; `None` for a cell with no summaries.
-fn summaries_without(
+/// The box of `id`'s own shapes and texts, as the build boxes them (a repetition's every copy); its
+/// placements are not read.
+fn own_bbox(index: &Index, id: CellId) -> Result<Option<Rect>, IndexError> {
+    let mut b: Option<Rect> = None;
+    let mut overflow = false;
+    index.cell_content_stream(id, &mut |item| {
+        let r = match item {
+            CellItem::Shape(s) => rep_bbox(&s.geometry.bbox(), s.rep.as_ref()),
+            CellItem::Text(t) => rep_bbox(
+                &Rect {
+                    min: t.at,
+                    max: t.at,
+                },
+                t.rep.as_ref(),
+            ),
+            // Placements follow the shapes and texts.
+            CellItem::Instance(_) => return Control::Stop,
+        };
+        match r {
+            Some(r) => {
+                b = Some(b.map_or(r, |x| x.union(&r)));
+                Control::Continue
+            }
+            None => {
+                overflow = true;
+                Control::Stop
+            }
+        }
+    })?;
+    if overflow {
+        return Err(IndexError::CoordinateOverflow {
+            cell: index.cell(id)?.name.to_string(),
+        });
+    }
+    Ok(b)
+}
+
+/// What is left of `id`'s placements with the cells `out` marks taken out and every other placed
+/// at its box in `boxes` (the stored box for a cell not in it): the box of what they draw, and,
+/// for a cell with node summaries, its R-tree again with each placement taken out counted out of
+/// its leaf's summary as the build counts one in (its copies, and one copy's box area times
+/// them), each placement whose box shrank counted with its new area, each leaf's box made from
+/// the placements it still holds, and all of it summed and joined up the tree.
+fn placed_without(
     index: &Index,
     id: CellId,
     out: &[bool],
-) -> Result<Option<Vec<NodeSummaryRecord>>, IndexError> {
+    boxes: &HashMap<CellId, Option<Rect>>,
+) -> Result<(Option<Rect>, Option<LeftTree>), IndexError> {
     let stored = index.node_summaries(id)?;
-    if stored.is_empty() {
-        return Ok(None);
-    }
     let nodes = index.instance_tree(id)?;
     let rec = index.cell_record(id)?;
     let leaves = rec
@@ -945,37 +1046,82 @@ fn summaries_without(
         .get()
         .saturating_sub(rec.ghost_block_count.get());
     let budget = QueryOptions::default().block_bytes;
-    let mut leaf = Vec::with_capacity(leaves as usize);
+    let union = |a: Option<Rect>, b: Rect| Some(a.map_or(b, |a| a.union(&b)));
+    let mut extent: Option<Rect> = None;
+    let mut leaf_sums = Vec::with_capacity(stored.len().min(leaves as usize));
+    let mut leaf_rects = Vec::with_capacity(leaf_sums.capacity());
     for k in 0..leaves {
-        let s = stored.get(k as usize).ok_or(IndexError::Corrupt {
-            what: "node summaries outside their section",
-            offset: 0,
-        })?;
-        let mut gone = Vec::new();
-        index.instance_block_within(id, k, budget, &mut |inst| {
-            if out.get(inst.child.0 as usize) == Some(&true) {
-                gone.push(inst);
+        let (mut placements, mut area) = match stored.get(k as usize) {
+            Some(s) => (s.placements.get(), s.area.get()),
+            None if stored.is_empty() => (0, 0),
+            None => {
+                return Err(IndexError::Corrupt {
+                    what: "node summaries outside their section",
+                    offset: 0,
+                });
             }
-            Control::Continue
-        })?;
-        let (mut placements, mut area) = (s.placements.get(), s.area.get());
-        for inst in gone {
+        };
+        let mut rect: Option<Rect> = None;
+        let mut failure: Option<IndexError> = None;
+        let mut each = |inst: &Instance| -> Result<(), IndexError> {
             let copies = inst.rep.as_ref().map_or(1, Rep::count);
-            let one = index
-                .cell(inst.child)?
-                .bbox
-                .and_then(|b| inst.placement.transform(Point::new(0, 0)).apply_rect(&b))
-                .map_or(0, |b| b.area());
-            let a = u64::try_from(one.saturating_mul(u128::from(copies))).unwrap_or(u64::MAX);
-            placements = placements.saturating_sub(copies);
-            area = area.saturating_sub(a);
+            let at = inst.placement.transform(Point::new(0, 0));
+            let one = |b: Option<Rect>| {
+                let a = b.and_then(|b| at.apply_rect(&b)).map_or(0, |b| b.area());
+                u64::try_from(a.saturating_mul(u128::from(copies))).unwrap_or(u64::MAX)
+            };
+            let was = cell_bbox(index.cell_record(inst.child)?);
+            if out.get(inst.child.0 as usize) == Some(&true) {
+                placements = placements.saturating_sub(copies);
+                area = area.saturating_sub(one(was));
+                return Ok(());
+            }
+            let now = boxes.get(&inst.child).copied().unwrap_or(was);
+            if now != was {
+                area = area.saturating_sub(one(was).saturating_sub(one(now)));
+            }
+            let base = match now {
+                Some(b) => at.apply_rect(&b),
+                None => Some(Rect {
+                    min: inst.placement.at,
+                    max: inst.placement.at,
+                }),
+            };
+            let exp = base
+                .and_then(|b| rep_bbox(&b, inst.rep.as_ref()))
+                .ok_or_else(|| IndexError::CoordinateOverflow {
+                    cell: index
+                        .cell(id)
+                        .map_or_else(|_| String::new(), |c| c.name.to_string()),
+                })?;
+            rect = union(rect, exp);
+            // A cell with no geometry is walked to as a point, but gives its parent no box.
+            if now.is_some() {
+                extent = union(extent, exp);
+            }
+            Ok(())
+        };
+        index.instance_block_within(id, k, budget, &mut |inst| match each(&inst) {
+            Ok(()) => Control::Continue,
+            Err(e) => {
+                failure = Some(e);
+                Control::Stop
+            }
+        })?;
+        if let Some(e) = failure {
+            return Err(e);
         }
-        leaf.push(NodeSummaryRecord {
+        leaf_sums.push(NodeSummaryRecord {
             placements: U64::new(placements),
             area: U64::new(area),
         });
+        leaf_rects.push(rect);
     }
-    Ok(Some(rtree::sum_up(nodes, &leaf)))
+    let tree = (!stored.is_empty()).then(|| LeftTree {
+        sums: rtree::sum_up(nodes, &leaf_sums),
+        rects: rtree::rects_up(nodes, &leaf_rects),
+    });
+    Ok((extent, tree))
 }
 
 /// One query a view is drawn by: which side of the copy looked into it answers with, and whether
@@ -1973,6 +2119,14 @@ pub(crate) fn select_tiles<'t>(
     out
 }
 
+/// The box of cell `id` as a query with `hidden` left out draws it.
+fn bbox_in(hidden: Option<&HiddenCells>, id: CellId, rec: &CellRecord) -> Option<Rect> {
+    match hidden {
+        Some(h) => h.bbox_of(id, rec),
+        None => cell_bbox(rec),
+    }
+}
+
 fn cell_bbox(rec: &CellRecord) -> Option<Rect> {
     (rec.flags.get() & CELL_HAS_BBOX != 0).then(|| Rect {
         min: Point::new(rec.bbox_min_x.get(), rec.bbox_min_y.get()),
@@ -2371,6 +2525,11 @@ impl<'a> Walker<'a> {
         self.idx
             .cell(id)
             .map_or_else(|_| format!("cell {}", id.0), |c| c.name.to_string())
+    }
+
+    /// The box of `id` as this query draws it: with its hidden cells left out, when it has any.
+    fn bbox(&self, id: CellId, rec: &CellRecord) -> Option<Rect> {
+        bbox_in(self.ctx.hidden, id, rec)
     }
 
     fn overflow(&self, id: CellId) -> IndexError {
@@ -3412,7 +3571,7 @@ impl<'a> Walker<'a> {
     /// The box of one placement of the child, and of the whole repetition, in the parent's
     /// coordinates.
     fn instance_boxes(&self, parent: CellId, inst: &Instance) -> Res<(Rect, Rect)> {
-        let child = cell_bbox(self.idx.cell_record(inst.child)?);
+        let child = self.bbox(inst.child, self.idx.cell_record(inst.child)?);
         let base = match child {
             Some(b) => inst.placement.transform(Point::new(0, 0)).apply_rect(&b),
             None => Some(Rect {
@@ -3453,7 +3612,7 @@ impl<'a> Walker<'a> {
             Some((wide, exact)) => (Some(wide), Some(exact)),
             None => (None, None),
         };
-        if let (Some(cr), Some(b)) = (&cr, cell_bbox(rec))
+        if let (Some(cr), Some(b)) = (&cr, self.bbox(id, rec))
             && !b.intersects(cr)
         {
             return Ok(());
@@ -3511,8 +3670,9 @@ impl<'a> Walker<'a> {
         let nodes = idx.instance_tree(id)?;
         // The stored summaries count every placement; with cells left out, those that place one
         // are summarised without them.
-        let sums = match self.ctx.hidden.and_then(|h| h.summaries(id)) {
-            Some(sums) => sums,
+        let left = self.ctx.hidden.and_then(|h| h.tree(id));
+        let sums = match left {
+            Some(t) => &t.sums,
             None => idx.node_summaries(id)?,
         };
         // A tree of one node has no summaries: its block is read.
@@ -3525,7 +3685,12 @@ impl<'a> Walker<'a> {
             if self.stopped {
                 return Ok(Step::Stop);
             }
-            let rect = node.rect();
+            // With cells left out, a node's box is that of the placements it still holds.
+            let rect = match left.map(|t| t.rects.get(at as usize).copied().flatten()) {
+                Some(Some(r)) => r,
+                Some(None) => return Ok(Step::Skip),
+                None => node.rect(),
+            };
             if cr.is_some_and(|cr| !rect.intersects(cr)) {
                 return Ok(Step::Skip);
             }
@@ -3672,7 +3837,8 @@ impl<'a> Walker<'a> {
             return Ok(());
         }
         let boundary = level >= q.depth;
-        let has_geometry = cell_bbox(child).is_some();
+        let child_box = self.bbox(inst.child, child);
+        let has_geometry = child_box.is_some();
         let reach = u128::from(self.opts.lod_instance_px.max(1)) * u128::from(q.min_feature);
         let small = q.min_feature > 0
             && t.apply_rect(&base)
@@ -3681,7 +3847,7 @@ impl<'a> Walker<'a> {
             return Ok(());
         }
         if boundary || small {
-            let child_area = cell_bbox(child).map_or(0, |r| r.area());
+            let child_area = child_box.map_or(0, |r| r.area());
             // The depth is the user's own choice, so it is the reason worth telling them: a zoom
             // will not open this box, a key press will. A built index has no cycle to walk and
             // nothing left unread, so the other two reasons belong to the skeleton alone.
@@ -3974,8 +4140,9 @@ impl<'a> Walker<'a> {
             return Ok(None);
         }
         let idx = self.idx;
+        let hidden = self.ctx.hidden;
         let rec = idx.cell_record(child)?;
-        let Some(bbox) = cell_bbox(rec) else {
+        let Some(bbox) = self.bbox(child, rec) else {
             return Ok(None);
         };
         if rec
@@ -4020,7 +4187,8 @@ impl<'a> Walker<'a> {
                             Some(a) => a as f64,
                             None => match idx.cell_record(b.cell) {
                                 Ok(c) => {
-                                    cell_bbox(c).map_or(0.0, |r| r.area() as f64) * b.count as f64
+                                    bbox_in(hidden, b.cell, c).map_or(0.0, |r| r.area() as f64)
+                                        * b.count as f64
                                 }
                                 Err(e) => {
                                     failed = Some(e);

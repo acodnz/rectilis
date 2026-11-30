@@ -252,6 +252,32 @@ pub fn sum_up(nodes: &[Node], leaves: &[NodeSummaryRecord]) -> Vec<NodeSummaryRe
     out
 }
 
+/// Every node's box from the leaves' boxes, as [`sum_up`] sums their summaries: `leaves` are the
+/// boxes of the leaf nodes in order, `None` for a leaf that holds nothing, and an inner node's box
+/// is the union of its children's (`None` when none of them has one, or when its children are out
+/// of place).
+pub fn rects_up(nodes: &[Node], leaves: &[Option<Rect>]) -> Vec<Option<Rect>> {
+    let mut out: Vec<Option<Rect>> = Vec::with_capacity(nodes.len());
+    let mut leaf = 0usize;
+    for (at, node) in nodes.iter().enumerate() {
+        let r = if node.is_leaf() {
+            let r = leaves.get(leaf).copied().flatten();
+            leaf += 1;
+            r
+        } else {
+            child_range(nodes, at).and_then(|kids| {
+                out[kids]
+                    .iter()
+                    .flatten()
+                    .copied()
+                    .reduce(|a, b| a.union(&b))
+            })
+        };
+        out.push(r);
+    }
+    out
+}
+
 /// Checks that every inner node's summary is the saturating sum of its children's; returns the
 /// index of the first that is not (or whose children are out of place, or whose summaries are
 /// missing).

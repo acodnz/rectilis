@@ -1107,10 +1107,25 @@ impl ViewerApp {
         self.open.as_ref().map_or(&[], |o| o.layers.as_slice())
     }
 
-    /// The box of the top cell being drawn, when it is known.
+    /// The box of the top cell being drawn, when it is known: of what is left of it when the
+    /// view hides cells.
     pub fn top_bbox(&self) -> Option<Rect> {
         let o = self.open.as_ref()?;
-        o.source.as_ref()?.cell_bbox(o.shape?.top)
+        self.cell_extent(o.shape?.top)
+    }
+
+    /// The box of a cell as the view draws it: what the hidden cells leave of it
+    /// ([`HiddenCells::visible_bbox`]), or its stored box when the view hides nothing that
+    /// changes it, hides the cell itself, or the index is not ready.
+    fn cell_extent(&self, id: CellId) -> Option<Rect> {
+        let o = self.open.as_ref()?;
+        let src = o.source.as_ref()?;
+        if let (DataSource::Indexed { index, .. }, Some(hidden)) = (src, o.filter.hidden.as_ref())
+            && let Ok(Some(b)) = hidden.visible_bbox(index, id)
+        {
+            return Some(b);
+        }
+        src.cell_bbox(id)
     }
 
     /// The device's error sink, for drawing a still on the window's device.
@@ -2882,10 +2897,8 @@ impl ViewerApp {
             return;
         };
         let last = &path[path.len() - 1];
-        let window = index
-            .cell(last.cell)
-            .ok()
-            .and_then(|c| c.bbox)
+        let window = self
+            .cell_extent(last.cell)
             .and_then(|b| last.transform.apply_rect(&b));
         self.change_look(|l| l.context = context);
         if let Some(w) = window.filter(|w| w.width() > 0 && w.height() > 0) {
@@ -2905,11 +2918,11 @@ impl ViewerApp {
             l.context.pop();
         });
         let window = match path.len().checked_sub(2) {
-            Some(i) => self.index().and_then(|index| {
+            Some(i) => {
                 let step = &path[i];
-                let b = index.cell(step.cell).ok()?.bbox?;
-                step.transform.apply_rect(&b)
-            }),
+                self.cell_extent(step.cell)
+                    .and_then(|b| step.transform.apply_rect(&b))
+            }
             None => self.top_bbox(),
         };
         if let Some(w) = window.filter(|w| w.width() > 0 && w.height() > 0) {
