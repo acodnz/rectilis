@@ -1,0 +1,29 @@
+{
+  "steps": [
+    {"fit": {}},
+    {"settle": {}},
+    {"snap": {}},
+    {"repeat": {"times": 14, "steps": [
+      {"zoom": {"factor": 2, "frames": 10, "about": "content"}},
+      {"settle": {}}
+    ]}},
+    {"repeat": {"times": 2, "steps": [
+      {"pan": {"x": 0.5, "y": 0, "frames": 10}},
+      {"settle": {}}
+    ]}},
+    {"repeat": {"times": 2, "steps": [
+      {"pan": {"x": 0, "y": 0.5, "frames": 10}},
+      {"settle": {}}
+    ]}},
+    {"repeat": {"times": 2, "steps": [
+      {"pan": {"x": -0.5, "y": 0, "frames": 10}},
+      {"settle": {}}
+    ]}},
+    {"repeat": {"times": 2, "steps": [
+      {"pan": {"x": 0, "y": -0.5, "frames": 10}},
+      {"settle": {}}
+    ]}},
+    {"zoom": {"factor": 0.00006103515625, "frames": 28}},
+    {"settle": {}}
+  ]
+}

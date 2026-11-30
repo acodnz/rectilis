@@ -1,0 +1,18 @@
+[package]
+name = "rectilis-py"
+version = "0.1.0"
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.99"
+description = "The rectilis query engine for Python"
+publish = false
+
+[lib]
+name = "rectilis"
+crate-type = ["cdylib"]
+
+[dependencies]
+rectilis-geom = { path = "../rectilis-geom" }
+rectilis-index = { path = "../rectilis-index", features = ["json"] }
+pyo3 = { version = "0.30", features = ["extension-module", "abi3-py39"] }
+serde_json = "1"

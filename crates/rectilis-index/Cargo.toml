@@ -1,0 +1,45 @@
+[package]
+name = "rectilis-index"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Persisted index format and codecs for the rectilis layout engine"
+publish = false
+exclude = ["/tests"]
+
+[features]
+json = ["dep:serde", "dep:serde_json"]
+# Reading and writing another tool's check results (`results`).
+results = ["json"]
+
+[dependencies]
+rectilis-geom.workspace = true
+rectilis-gds = { path = "../rectilis-gds" }
+rectilis-oasis = { path = "../rectilis-oasis" }
+thiserror.workspace = true
+memmap2.workspace = true
+rayon.workspace = true
+zerocopy.workspace = true
+flate2.workspace = true
+crc32fast.workspace = true
+xxhash-rust.workspace = true
+# Layer properties files (`style::layer_file`) and check results (`results`): a small XML reader
+# with no dependencies of its own.
+roxmltree.workspace = true
+serde = { workspace = true, optional = true }
+serde_json = { workspace = true, optional = true }
+
+# `O_NONBLOCK`, so asking which file a path names never waits on a pipe (`outputs.rs`).
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+# Marks the temporary index sparse on NTFS (see `sparse.rs`). Already in the lock file through
+# other crates; features are only what `DeviceIoControl` and `FSCTL_SET_SPARSE` need.
+[target.'cfg(windows)'.dependencies]
+windows-sys = { version = "0.61", features = ["Win32_Foundation", "Win32_System_IO", "Win32_System_Ioctl"] }
+
+[dev-dependencies]
+tempfile.workspace = true
+serde_json.workspace = true
+rectilis-fixtures = { path = "../rectilis-fixtures" }

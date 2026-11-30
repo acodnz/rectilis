@@ -1,0 +1,43 @@
+{
+  "rectilis_views": 1,
+  "views": [
+    {
+      "name": "first",
+      "note": "made in C",
+      "view": {
+        "rectilis_view": 1,
+        "file": {
+          "path": "chip.gds",
+          "length": 10,
+          "content_hash": "xxh3-128-chunked:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+        },
+        "box": [
+          0,
+          0,
+          100,
+          50
+        ],
+        "depth": "all"
+      }
+    },
+    {
+      "name": "second",
+      "view": {
+        "rectilis_view": 1,
+        "file": {
+          "path": "chip.gds",
+          "length": 10,
+          "content_hash": "xxh3-128-chunked:5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a5a"
+        },
+        "cell": "TOP",
+        "box": [
+          -10,
+          -20,
+          30,
+          40
+        ],
+        "depth": "all"
+      }
+    }
+  ]
+}

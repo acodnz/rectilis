@@ -1,0 +1,95 @@
+[package]
+name = "rectilis-gds-fuzz"
+version = "0.0.0"
+publish = false
+edition = "2024"
+
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+crc32fast = "1"
+rectilis-gds = { path = "../crates/rectilis-gds" }
+rectilis-oasis = { path = "../crates/rectilis-oasis" }
+rectilis-index = { path = "../crates/rectilis-index" }
+rectilis-fixtures = { path = "../crates/rectilis-fixtures" }
+
+[[bin]]
+name = "records"
+path = "fuzz_targets/records.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "library"
+path = "fuzz_targets/library.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "oasis"
+path = "fuzz_targets/oasis.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "index_file"
+path = "fuzz_targets/index_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "tile_stream"
+path = "fuzz_targets/tile_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "build_source"
+path = "fuzz_targets/build_source.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "oasis_stream"
+path = "fuzz_targets/oasis_stream.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "strict_random_access"
+path = "fuzz_targets/strict_random_access.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "gds_convert"
+path = "fuzz_targets/gds_convert.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "skeleton"
+path = "fuzz_targets/skeleton.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "lyp"
+path = "fuzz_targets/lyp.rs"
+test = false
+doc = false
+bench = false
+
+[workspace]

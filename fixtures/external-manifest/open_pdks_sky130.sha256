@@ -1,0 +1,3 @@
+# SHA-256 of the sky130 layer properties file at RTimothyEdwards/open_pdks commit c0b74da07d7b98cb322648dc9d940f13334ec910, git blob ad00629a9b5ad86444a33087b885a35828c78faa (fetched by that blob, see scripts/fetch-fixtures.sh).
+# Format: <sha256>  <local name>. Verified by scripts/fetch-fixtures.sh.
+064cb9c849e82a353ef2cf0a88633a352ec8154b27732115ca6ac10eb8e2b657  sky130.lyp

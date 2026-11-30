@@ -1,0 +1,13 @@
+[package]
+name = "rectilis-heap"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "A counting global allocator for the rectilis tests and benchmarks"
+publish = false
+
+[features]
+# A counting global allocator, read through `RECTILIS_COUNT_HEAP=1`. For tests and benchmarks only:
+# the shipped binaries are built without it and have no allocator override.
+count-heap = []

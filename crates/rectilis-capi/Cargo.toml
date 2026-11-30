@@ -1,0 +1,23 @@
+[package]
+name = "rectilis-capi"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The rectilis query API as a C ABI, with a C++ header over it"
+publish = false
+exclude = ["/tests"]
+
+[lib]
+name = "rectilis"
+# `rlib` as well as the two C artefacts, so the ABI can be tested from Rust without a C compiler
+# in the loop; the C and C++ smoke programs are a stage of `scripts/check.sh`.
+crate-type = ["staticlib", "cdylib", "rlib"]
+
+[dependencies]
+rectilis-geom.workspace = true
+rectilis-index = { path = "../rectilis-index", features = ["json"] }
+
+[dev-dependencies]
+rectilis-oasis = { path = "../rectilis-oasis" }
+tempfile.workspace = true

@@ -1,0 +1,8 @@
+<layer-properties-tabs>
+ <layer-properties>
+  <properties><source>7/0</source><name>FIRST</name><fill-color>#010203</fill-color></properties>
+ </layer-properties>
+ <layer-properties>
+  <properties><source>8/0</source><name>SECOND</name></properties>
+ </layer-properties>
+</layer-properties-tabs>

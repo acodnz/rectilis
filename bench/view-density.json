@@ -1,0 +1,7 @@
+{
+  "steps": [
+    {"fit": {}},
+    {"wait": {"seconds": 45}},
+    {"close": {}}
+  ]
+}

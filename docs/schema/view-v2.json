@@ -1,0 +1,205 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rectilis.invalid/schema/view-v2.json",
+  "title": "rectilis view document, version 2",
+  "description": "A place in a layout, as version 1 describes it, and four fields more: a layer properties file its layers are drawn from, the placements looked into from the top cell down (context), the cells hidden, and a grid. A view using none of the four is written as version 1. Never geometry. Coordinates are database units of the file.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["rectilis_view", "file", "box"],
+  "properties": {
+    "rectilis_view": { "const": 2, "description": "The document version: 2 for a document using any field version 2 adds (layer_properties, context, hidden_cells, grid). A document with none of them is written as version 1 (view-v1.json), which every build that reads version 2 also reads." },
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "length", "content_hash"],
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Where to find the layout; a relative path is read against the document's folder."
+        },
+        "length": { "type": "integer", "minimum": 0, "description": "The layout's length in bytes." },
+        "content_hash": {
+          "type": "string",
+          "pattern": "^xxh3-128-chunked:[0-9a-f]{32}$",
+          "description": "xxh3-128 of each 64 MiB chunk of the file's bytes as stored (compressed, if it is), then xxh3-128 over the length as a little-endian u64 followed by those digests; each digest and the result are the little-endian bytes of the 128-bit value, written here as hex. Not xxh3-128 of the whole file."
+        }
+      }
+    },
+    "cell": { "type": "string", "description": "The top cell shown; the file's own top when left out." },
+    "context": {
+      "type": "array",
+      "description": "The placements from the top cell down to the cell looked into, which is drawn in full colour while the rest of the top is drawn dimmed. Each step's cell is placed in the cell of the step before it, the first in the top. The box and the rulers stay in the top's coordinates.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["cell", "at"],
+        "properties": {
+          "cell": { "type": "string", "minLength": 1, "description": "The cell placed." },
+          "at": { "$ref": "#/$defs/point", "description": "Where the placed cell's origin lands in the cell above, before the repetition moves it." },
+          "mirror_x": { "type": "boolean", "default": false, "description": "Mirrored about the x axis before the rotation. Written only when true." },
+          "angle": { "type": "number", "default": 0, "description": "The counter-clockwise rotation in degrees. Written only when it is not 0." },
+          "magnification": { "type": "number", "exclusiveMinimum": 0, "default": 1, "description": "The magnification. Written only when it is not 1." },
+          "copy": {
+            "type": "array",
+            "items": { "type": "integer", "minimum": 0 },
+            "minItems": 2,
+            "maxItems": 2,
+            "description": "Column and row of the copy, from 0, when the placement repeats as a grid."
+          },
+          "offset": { "$ref": "#/$defs/point", "description": "The offset of the copy, when the placement repeats as a list of offsets. Never given with copy." }
+        }
+      }
+    },
+    "box": {
+      "type": "array",
+      "items": { "type": "integer" },
+      "minItems": 4,
+      "maxItems": 4,
+      "description": "x1, y1, x2, y2: what must be visible. Either pair of opposite corners; the box must have an area."
+    },
+    "depth": {
+      "oneOf": [
+        { "const": "all" },
+        { "type": "integer", "minimum": 0 }
+      ],
+      "default": "all",
+      "description": "Levels below the top that are opened; 0 is the top's own shapes."
+    },
+    "hidden_cells": {
+      "type": "array",
+      "uniqueItems": true,
+      "items": { "type": "string", "minLength": 1 },
+      "description": "Cells not drawn, by name, sorted: neither a placement of one nor anything below it."
+    },
+    "layers": {
+      "type": "array",
+      "description": "Layers whose look differs from the default, sorted by layer and datatype, each listed once.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["layer", "datatype"],
+        "properties": {
+          "layer": { "type": "integer", "minimum": 0 },
+          "datatype": { "type": "integer", "minimum": 0 },
+          "visible": { "type": "boolean" },
+          "colour": { "type": "string", "pattern": "^#[0-9a-fA-F]{6}$" }
+        }
+      }
+    },
+    "grid": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["step"],
+      "description": "A grid shown, and what points are snapped to.",
+      "properties": {
+        "step": { "type": "integer", "minimum": 1, "description": "The distance between grid lines." },
+        "origin": { "$ref": "#/$defs/point", "description": "A point on the grid; [0, 0] when left out." }
+      }
+    },
+    "against": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "length", "content_hash"],
+      "description": "A second layout the file is compared against, named as the file is; the difference of the two is drawn over the view. Left out, the view is of the file alone.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Where to find the second layout; a relative path is read against the document's folder."
+        },
+        "length": { "type": "integer", "minimum": 0, "description": "Its length in bytes." },
+        "content_hash": {
+          "type": "string",
+          "pattern": "^xxh3-128-chunked:[0-9a-f]{32}$",
+          "description": "Its content hash, computed as the file's is."
+        },
+        "show": {
+          "enum": ["both", "one"],
+          "default": "both",
+          "description": "How the two are shown: both at once, the layout dimmed with what only the first covers in orange and what only the second covers in blue, or one at a time with the difference outlined in red. Written only when it is one, so a document showing both reads in a build from before the field existed."
+        }
+      }
+    },
+    "layer_properties": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "length", "content_hash"],
+      "description": "A layer properties file the layers are drawn from - names, fill and frame colours, stipples, widths, visibility - named as the file is. The entries of `layers` are drawn over what it gives. Left out, every layer starts from the look the reader has: the viewer keeps the layer file it has loaded, and `rectilis render` draws the defaults or the file its `--lyp` names. A layer file given by name to either (`--lyp`) is drawn in place of this one.",
+      "properties": {
+        "path": {
+          "type": "string",
+          "description": "Where to find it; a relative path is read against the document's folder."
+        },
+        "length": { "type": "integer", "minimum": 0, "description": "Its length in bytes." },
+        "content_hash": {
+          "type": "string",
+          "pattern": "^xxh3-128-chunked:[0-9a-f]{32}$",
+          "description": "Its content hash, computed as the file's is. A file that no longer holds these bytes is refused."
+        }
+      }
+    },
+    "rulers": {
+      "type": "array",
+      "description": "Measurements, in the order they were drawn. A distance is x1, y1, x2, y2, as it always was; a chain, an angle and a box are objects tagged by kind.",
+      "items": {
+        "oneOf": [
+          {
+            "description": "A distance from (x1, y1) to (x2, y2).",
+            "type": "array",
+            "items": { "type": "integer" },
+            "minItems": 4,
+            "maxItems": 4
+          },
+          {
+            "description": "Segments end to end through the points, in order.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "points"],
+            "properties": {
+              "kind": { "const": "chain" },
+              "points": {
+                "type": "array",
+                "minItems": 2,
+                "items": { "$ref": "#/$defs/point" }
+              }
+            }
+          },
+          {
+            "description": "The angle at vertex between the rays to a and to b.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "a", "vertex", "b"],
+            "properties": {
+              "kind": { "const": "angle" },
+              "a": { "$ref": "#/$defs/point" },
+              "vertex": { "$ref": "#/$defs/point" },
+              "b": { "$ref": "#/$defs/point" }
+            }
+          },
+          {
+            "description": "A box, x1, y1, x2, y2.",
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["kind", "box"],
+            "properties": {
+              "kind": { "const": "box" },
+              "box": {
+                "type": "array",
+                "items": { "type": "integer" },
+                "minItems": 4,
+                "maxItems": 4
+              }
+            }
+          }
+        ]
+      }
+    }
+  },
+  "$defs": {
+    "point": {
+      "type": "array",
+      "items": { "type": "integer" },
+      "minItems": 2,
+      "maxItems": 2
+    }
+  }
+}

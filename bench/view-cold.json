@@ -1,0 +1,14 @@
+{
+  "steps": [
+    {"fit": {}},
+    {"wait": {"seconds": 30}},
+    {"repeat": {"times": 3, "steps": [
+      {"zoom": {"factor": 2, "frames": 10}},
+      {"settle": {"timeout_s": 30}}
+    ]}},
+    {"zoom": {"factor": 0.125, "frames": 10}},
+    {"settle": {"timeout_s": 30}},
+    {"wait_ready": {}},
+    {"settle": {}}
+  ]
+}

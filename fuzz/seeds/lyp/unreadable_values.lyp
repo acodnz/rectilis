@@ -1,0 +1,8 @@
+<layer-properties>
+ <properties><source>*/*</source><name>GROUP</name></properties>
+ <properties><source>3/</source><name>NO DATATYPE</name></properties>
+ <properties><source>-1/0</source><name>NEGATIVE</name></properties>
+ <properties><source>4/0</source><name></name><fill-color>#12345</fill-color><visible>yes</visible></properties>
+ <properties><source>4/0</source><fill-color>#FFFFFF</fill-color><visible>false</visible></properties>
+ <properties><source>  5 / 7  @2 </source><name> SPACED </name></properties>
+</layer-properties>

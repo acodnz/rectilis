@@ -1,0 +1,8 @@
+# A pyo3 extension does not link libpython: the interpreter that loads it provides the symbols.
+# maturin passes these for us; they are here so that a plain `cargo build` or `cargo clippy` in
+# this crate works on macOS too, where the linker refuses undefined symbols by default.
+[target.x86_64-apple-darwin]
+rustflags = ["-C", "link-arg=-undefined", "-C", "link-arg=dynamic_lookup"]
+
+[target.aarch64-apple-darwin]
+rustflags = ["-C", "link-arg=-undefined", "-C", "link-arg=dynamic_lookup"]

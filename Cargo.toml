@@ -1,0 +1,45 @@
+[workspace]
+members = ["crates/*"]
+# `rectilis-py` is a Python extension: a pyo3 cdylib does not link outside maturin on every
+# platform, and nobody building the engine should need a Python interpreter for it. Built and
+# tested by `scripts/py-smoke.sh`, which is a stage of `scripts/check.sh`, as `fuzz` is.
+exclude = ["fuzz", "crates/rectilis-py"]
+resolver = "3"
+
+[workspace.package]
+edition = "2024"
+license = "MIT OR Apache-2.0"
+rust-version = "1.99"
+
+[workspace.dependencies]
+rectilis-geom = { path = "crates/rectilis-geom" }
+thiserror = "2"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rand = "0.10"
+rand_chacha = "0.10"
+tempfile = "3"
+flate2 = "1"
+crc32fast = "1"
+memmap2 = "0.9"
+rayon = "1"
+zerocopy = { version = "0.8", features = ["derive"] }
+xxhash-rust = { version = "0.8", features = ["xxh3"] }
+clap = { version = "4.6", features = ["derive"] }
+tiny-skia = { version = "0.12", features = ["png-format"] }
+png = "0.18"
+libc = "0.2"
+
+# The desktop viewer (Task 9 onwards). `egui` and `winit` are reached through `eframe`'s
+# re-exports and so are not declared here; `wgpu` is named directly all through the renderer and
+# is pinned to the version `eframe` resolves to, so the two cannot skew. Only the viewer uses
+# these.
+eframe = { version = "=0.37.0", default-features = false, features = ["accesskit", "clipboard", "default_fonts", "wayland", "wgpu", "x11"] }
+wgpu = "=30.0.2"
+lyon_tessellation = "=1.0.23"
+roxmltree = "=0.21.2"
+egui_kittest = { version = "=0.37.0", features = ["wgpu", "snapshot"] }
+
+# The hash tests run xxh3 over 200 MiB; keep that quick in debug builds.
+[profile.dev.package.xxhash-rust]
+opt-level = 3

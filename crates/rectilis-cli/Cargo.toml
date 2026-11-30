@@ -1,0 +1,48 @@
+[package]
+name = "rectilis-cli"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "The rectilis command line: index, query and convert GDSII and OASIS layouts"
+publish = false
+exclude = ["/tests"]
+
+[features]
+# A counting global allocator, read through `RECTILIS_COUNT_HEAP=1`. For tests and benchmarks only:
+# the shipped binary is built without it and has no allocator override.
+count-heap = ["rectilis-heap/count-heap"]
+
+[[bin]]
+name = "rectilis"
+path = "src/main.rs"
+# The command is named `rectilis`, and so is the C API library, so both targets would write
+# rustdoc to target/doc/rectilis and the one documented last would hide the other. The
+# binary is the one whose reference is written by hand - docs/cli.md, gated against its own
+# help by tests/docs.rs - so the library keeps the directory. scripts/check-api-docs.py
+# holds this: a collision there is a reference a reader cannot reach.
+doc = false
+
+[dependencies]
+rectilis-geom.workspace = true
+rectilis-heap = { path = "../rectilis-heap" }
+rectilis-gds = { path = "../rectilis-gds" }
+rectilis-oasis = { path = "../rectilis-oasis" }
+rectilis-index = { path = "../rectilis-index", features = ["json", "results"] }
+clap.workspace = true
+serde.workspace = true
+serde_json.workspace = true
+tiny-skia.workspace = true
+png.workspace = true
+
+[target.'cfg(unix)'.dependencies]
+libc.workspace = true
+
+[dev-dependencies]
+rectilis-fixtures = { path = "../rectilis-fixtures" }
+rectilis-gds = { path = "../rectilis-gds", features = ["json"] }
+flate2.workspace = true
+tempfile.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true

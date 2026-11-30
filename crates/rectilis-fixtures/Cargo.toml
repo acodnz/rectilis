@@ -1,0 +1,28 @@
+[package]
+name = "rectilis-fixtures"
+version = "0.1.0"
+edition.workspace = true
+license.workspace = true
+rust-version.workspace = true
+description = "Synthetic GDSII and OASIS fixture generator for the rectilis layout engine"
+publish = false
+exclude = ["/tests"]
+
+[dependencies]
+rectilis-geom.workspace = true
+rectilis-gds = { path = "../rectilis-gds" }
+rectilis-oasis = { path = "../rectilis-oasis" }
+serde.workspace = true
+serde_json.workspace = true
+rand.workspace = true
+rand_chacha.workspace = true
+
+[dev-dependencies]
+rectilis-gds = { path = "../rectilis-gds", features = ["json"] }
+# Only for the test that checks the boxes `gen-large` writes against the index; index tests use
+# this crate in turn, which cargo allows between dev-dependencies.
+rectilis-index = { path = "../rectilis-index" }
+tempfile.workspace = true
+
+[target.'cfg(unix)'.dev-dependencies]
+libc.workspace = true

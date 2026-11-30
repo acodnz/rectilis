@@ -1,0 +1,69 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rectilis.invalid/schema/session-v1.json",
+  "title": "rectilis session, version 1: one line",
+  "description": "One call of the command line, as RECTILIS_RECORD appends it: one JSON object a line of a JSON Lines file. What it read, printed and wrote is named by content, so `rectilis replay` can run it again and say whether the same bytes came out. Paths are relative to the session's folder when they are under it, and full paths otherwise.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["rectilis_session", "args", "cwd", "reads", "exit", "stdout", "writes"],
+  "$defs": {
+    "content_hash": {
+      "type": "string",
+      "pattern": "^xxh3-128-chunked:[0-9a-f]{32}$",
+      "description": "The hash a view document names its layout by: xxh3-128 of each 64 MiB chunk of the bytes, then xxh3-128 over the length as a little-endian u64 followed by those digests, as hex."
+    },
+    "file": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path"],
+      "dependentRequired": { "length": ["content_hash"], "content_hash": ["length"] },
+      "properties": {
+        "path": { "type": "string", "description": "Relative to the session's folder, or a full path." },
+        "length": { "type": "integer", "minimum": 0, "description": "Its length in bytes; left out, with the hash, for a file that was not there." },
+        "content_hash": { "$ref": "#/$defs/content_hash" },
+        "indexed": { "type": "boolean", "default": false, "description": "A layout whose index was there and fresh before the call; replay builds it first." }
+      }
+    }
+  },
+  "properties": {
+    "rectilis_session": { "const": 1, "description": "The version, on every line, so two sessions put one after the other are one." },
+    "args": { "type": "array", "items": { "type": "string" }, "description": "The arguments after the program's name, as they were given." },
+    "cwd": { "type": "string", "description": "The working folder: `.` for the session's folder, a path relative to it, or a full path when it is not under it." },
+    "env": {
+      "type": "object",
+      "additionalProperties": false,
+      "properties": {
+        "RECTILIS_INDEX_DIR": { "type": "string" },
+        "RECTILIS_CACHE_DIR": { "type": "string" }
+      },
+      "description": "The variables a command reads, where they were set."
+    },
+    "reads": { "type": "array", "items": { "$ref": "#/$defs/file" }, "description": "Every file the call read, as it was before the call." },
+    "exit": { "type": ["integer", "null"], "description": "The exit code; null when the process was ended by a signal." },
+    "stdout": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["length", "content_hash"],
+      "properties": {
+        "length": { "type": "integer", "minimum": 0 },
+        "content_hash": { "$ref": "#/$defs/content_hash" }
+      },
+      "description": "What was printed on stdout, without the fields `excluded` names."
+    },
+    "excluded": {
+      "type": "array",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["field", "why"],
+        "properties": {
+          "field": { "type": "string", "description": "The field, as `a.b` for `b` inside `a`; `$SESSION` for the session's folder written as a full path." },
+          "why": { "enum": ["timing", "machine", "cache", "folder"] }
+        }
+      },
+      "default": [],
+      "description": "What was left out of stdout before it was hashed, because it differs between two runs of the same call: docs/replay.md lists every field."
+    },
+    "writes": { "type": "array", "items": { "$ref": "#/$defs/file" }, "description": "Every file the call wrote, as it was after the call; one it names and did not write has no length and no hash." }
+  }
+}

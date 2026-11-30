@@ -1,0 +1,67 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0
+     A layer properties file written for rectilis's tests: two tabs, a group nested in a group,
+     a stipple and a line style of the file's own, and every element of a look that the table
+     keeps. -->
+<layer-properties-tabs>
+ <layer-properties>
+  <properties>
+   <frame-color>#102030</frame-color>
+   <fill-color>#405060</fill-color>
+   <dither-pattern>C0</dither-pattern>
+   <line-style>C0</line-style>
+   <valid>false</valid>
+   <visible>true</visible>
+   <transparent>true</transparent>
+   <width>2</width>
+   <name>M1 &amp; friends</name>
+   <source>10/0@1</source>
+  </properties>
+  <properties>
+   <fill-color>#ff0000</fill-color>
+   <frame-color>#00ff00</frame-color>
+   <dither-pattern>I4</dither-pattern>
+   <width>3</width>
+   <name>METALS</name>
+   <source>*/*@*</source>
+   <group-members>
+    <name>M2</name>
+    <source>11/0</source>
+   </group-members>
+   <group-members>
+    <name>UPPER</name>
+    <visible>false</visible>
+    <group-members>
+     <fill-color>#0000ff</fill-color>
+     <dither-pattern>I1</dither-pattern>
+     <line-style>I2</line-style>
+     <name>M3</name>
+     <source>12/0</source>
+    </group-members>
+   </group-members>
+  </properties>
+  <custom-dither-pattern>
+   <pattern>
+    <line>*...</line>
+    <line>.*..</line>
+    <line>..*.</line>
+   </pattern>
+   <order>1</order>
+   <name>steps</name>
+  </custom-dither-pattern>
+  <custom-line-style>
+   <pattern>**.</pattern>
+   <order>1</order>
+   <name>dash</name>
+  </custom-line-style>
+  <name>drawing</name>
+ </layer-properties>
+ <layer-properties>
+  <properties>
+   <fill-color>#abcdef</fill-color>
+   <name>M1 again</name>
+   <source>10/0</source>
+  </properties>
+  <name>second</name>
+ </layer-properties>
+</layer-properties-tabs>

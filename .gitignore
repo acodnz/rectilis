@@ -1,0 +1,27 @@
+# Any build directory, not only the workspace's: `crates/rectilis-py` is outside the workspace and
+# has one of its own, and 5,931 of its files were committed before this line existed.
+target/
+# The build directories are links to another disk on some machines, and `target/` matches only a
+# directory, not a link of that name.
+/target
+/crates/rectilis-py/target
+**/*.rs.bk
+.env
+.env.*
+.DS_Store
+
+# Scratch probes. A review agent writes throwaway tests beside the real ones to measure something,
+# and `git add -A` once carried two of them into a commit; they are not part of the suite and would
+# fail its lints. The prefix is the convention, deliberately one no real test would use.
+crates/*/tests/zz_*.rs
+
+# Generated fixtures and benchmark output
+/fixtures/generated/
+/bench/out/
+
+# Fuzzing artefacts
+/fuzz/target/
+/fuzz/artifacts/
+/fuzz/corpus/
+__pycache__/
+*.pyc

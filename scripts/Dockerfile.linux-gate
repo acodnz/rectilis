@@ -1,0 +1,16 @@
+# The Linux gate: the workspace tests on Vulkan through Mesa's software driver (lavapipe), so the
+# GPU tests run without a GPU. trixie carries Mesa 25.0.7; bookworm's 22.3.6 is too old for the way
+# wgpu 30 uses lavapipe. Built and run by scripts/linux-gate.sh.
+# Pinned by digest (the multi-platform index of rust:1.99-trixie on 2026-10-23), so the base cannot
+# move under the gate; the apt packages follow trixie, so the gate prints the Mesa version it ran on.
+FROM rust:1.99-trixie@sha256:931c2c0531a8b143e044f0f3914dfe802f15bb3d1955f0b657e9359327ac2ffc
+
+RUN apt-get update \
+ && apt-get install -y --no-install-recommends \
+      mesa-vulkan-drivers libvulkan1 vulkan-tools \
+      libxkbcommon-x11-0 libwayland-client0 \
+      python3 \
+ && rm -rf /var/lib/apt/lists/*
+
+# rust-toolchain.toml pins 1.99.0; have it ready rather than fetched at every run.
+RUN rustup toolchain install 1.99.0 --profile minimal --component clippy --component rustfmt

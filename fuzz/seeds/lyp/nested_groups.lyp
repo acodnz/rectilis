@@ -1,0 +1,13 @@
+<layer-properties>
+ <properties>
+  <name>TOP</name>
+  <group-members>
+   <source>1/0</source><name>A</name>
+   <group-members>
+    <source>1/1</source><visible>false</visible>
+    <group-members><source>1/2</source><fill-color>#abcdef</fill-color></group-members>
+   </group-members>
+  </group-members>
+  <group-members><source>2/0</source><name>B</name></group-members>
+ </properties>
+</layer-properties>

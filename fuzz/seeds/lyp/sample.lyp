@@ -1,0 +1,56 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- SPDX-License-Identifier: MIT OR Apache-2.0
+     A layer properties file written for rectilis's tests. Its layers are those of the
+     `boxes_layers` fixture (layers 0, 1, 255, 32768 and 65535, each with datatypes 0, 1 and
+     255) plus one layer that fixture does not have (63/0). It holds elements the viewer does
+     not read (frame colours, dither patterns, widths) to show they are passed over. -->
+<layer-properties>
+ <properties>
+  <frame-color>#ff8000</frame-color>
+  <fill-color>#ff8000</fill-color>
+  <frame-brightness>0</frame-brightness>
+  <fill-brightness>0</fill-brightness>
+  <dither-pattern>I1</dither-pattern>
+  <valid>true</valid>
+  <visible>true</visible>
+  <transparent>false</transparent>
+  <width>1</width>
+  <marked>false</marked>
+  <animation>0</animation>
+  <name>DIFF</name>
+  <source>1/0@1</source>
+ </properties>
+ <properties>
+  <fill-color>#3366CC</fill-color>
+  <visible>false</visible>
+  <name>POLY</name>
+  <source>255/1</source>
+ </properties>
+ <properties>
+  <name>WELLS</name>
+  <visible>true</visible>
+  <source>*/*@*</source>
+  <group-members>
+   <fill-color>#00ff00</fill-color>
+   <name>NWELL</name>
+   <source>32768/0@1</source>
+  </group-members>
+  <group-members>
+   <fill-color>#0000ff</fill-color>
+   <visible>false</visible>
+   <name>PWELL</name>
+   <source>32768/255@1</source>
+  </group-members>
+ </properties>
+ <properties>
+  <fill-color>#not-a-colour</fill-color>
+  <name>METAL9</name>
+  <source>65535/1</source>
+ </properties>
+ <properties>
+  <fill-color>#c0c0c0</fill-color>
+  <name>TOPMETAL</name>
+  <source>63/0@1</source>
+ </properties>
+ <name>a name for the whole file, not a layer</name>
+</layer-properties>

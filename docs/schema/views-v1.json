@@ -1,0 +1,37 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://rectilis.invalid/schema/views-v1.json",
+  "title": "rectilis list of views, version 1",
+  "description": "An ordered list of places: a reviewer's bookmarks, or a whole review handed to someone else. Each entry is a view document whole, with a name and an optional note. A relative path in any entry is read against the list's folder. Which entry a reader has reached is not written.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["rectilis_views", "views"],
+  "properties": {
+    "rectilis_views": { "const": 1, "description": "The document version." },
+    "views": {
+      "type": "array",
+      "description": "The places, in the order they are walked.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["name", "view"],
+        "properties": {
+          "name": {
+            "type": "string",
+            "pattern": "^[^\\r\\n]*\\S[^\\r\\n]*$",
+            "description": "What the place is called: one line, not blank. Names need not differ."
+          },
+          "note": {
+            "type": "string",
+            "pattern": "^[^\\r\\n]*$",
+            "description": "One line about the place."
+          },
+          "view": {
+            "anyOf": [{ "$ref": "view-v1.json" }, { "$ref": "view-v2.json" }],
+            "description": "The place, as a view document of either version; its relative paths are read against the list's folder, not the entry's."
+          }
+        }
+      }
+    }
+  }
+}

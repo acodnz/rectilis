@@ -1,0 +1,69 @@
+# The C header is generated from the Rust source, so the two cannot drift: the doc comments on the
+# ABI are the header's documentation, and `scripts/check.sh` fails if the committed header is not
+# what the source generates. Written for cbindgen 0.29.
+language = "C"
+include_guard = "RECTILIS_H"
+cpp_compat = true
+documentation = true
+documentation_style = "doxy"
+style = "type"
+tab_width = 4
+after_includes = ""
+
+header = """/* SPDX-License-Identifier: MIT OR Apache-2.0 */
+/* Generated from crates/rectilis-capi by scripts/gen-capi-header.sh. Do not edit by hand:
+ * `scripts/check.sh` regenerates it and fails if it differs. Edit the Rust source instead, where
+ * the documentation below comes from. */"""
+
+[parse]
+parse_deps = false
+
+# The Rust types are named in Rust style so that nothing shadows a crate; the C names are these.
+[export.rename]
+"RectilisIndex" = "rectilis_index"
+"RectilisError" = "rectilis_error"
+"RectilisLimit" = "rectilis_limit"
+"RectilisRect" = "rectilis_rect"
+"RectilisInfo" = "rectilis_info"
+"RectilisCellFigures" = "rectilis_cell_figures"
+"RectilisDiffOptions" = "rectilis_diff_options"
+"RectilisDiffSummary" = "rectilis_diff_summary"
+"RectilisOctDiffSummary" = "rectilis_oct_diff_summary"
+"RectilisPolygonFn" = "rectilis_polygon_fn"
+"RectilisLayerKeyFn" = "rectilis_layer_key_fn"
+"RectilisCellFn" = "rectilis_cell_fn"
+"RectilisLayerCountFn" = "rectilis_layer_count_fn"
+"RectilisLayerTotalFn" = "rectilis_layer_total_fn"
+"RectilisLayerNameFn" = "rectilis_layer_name_fn"
+"RectilisLabelFn" = "rectilis_label_fn"
+"RectilisPropertyValue" = "rectilis_property_value"
+"RectilisPropertyFn" = "rectilis_property_fn"
+"RectilisLayerFn" = "rectilis_layer_fn"
+"RectilisOctLayerFn" = "rectilis_oct_layer_fn"
+"RectilisRingFn" = "rectilis_ring_fn"
+"RectilisRegion" = "rectilis_region"
+"RectilisOctRegion" = "rectilis_oct_region"
+"RectilisBoolOp" = "rectilis_bool_op"
+"RectilisRuleKind" = "rectilis_rule_kind"
+"RectilisRule" = "rectilis_rule"
+"RectilisCheckSummary" = "rectilis_check_summary"
+"RectilisFindings" = "rectilis_findings"
+"RectilisChange" = "rectilis_change"
+"RectilisPlace" = "rectilis_place"
+"RectilisPlaces" = "rectilis_places"
+"RectilisComponents" = "rectilis_components"
+"RectilisOctComponents" = "rectilis_oct_components"
+"RectilisView" = "rectilis_view"
+"RectilisViewList" = "rectilis_view_list"
+"RectilisLocated" = "rectilis_located"
+"RectilisFound" = "rectilis_found"
+"RectilisFoundKind" = "rectilis_found_kind"
+"RectilisMeasured" = "rectilis_measured"
+"RectilisPairKind" = "rectilis_pair_kind"
+"RectilisEdgePair" = "rectilis_edge_pair"
+"RectilisUnmeasuredWhy" = "rectilis_unmeasured_why"
+"RectilisUnmeasured" = "rectilis_unmeasured"
+
+[enum]
+# `RECTILIS_BOOL_OP_AND` rather than a bare `AND`, which would collide with anything in a C file.
+rename_variants = "QualifiedScreamingSnakeCase"

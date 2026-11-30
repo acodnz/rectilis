@@ -1,0 +1,14 @@
+<?xml version="1.0"?>
+<!-- a comment holding <properties><source>9/9</source></properties> -->
+<layer-properties>
+ <properties attr="a &gt; b and a &lt; c">
+  <source><![CDATA[6/0]]></source>
+  <name>CDATA SOURCE</name>
+ </properties>
+ <?pi <properties/> ?>
+ <properties>
+  <source>6/1</source>
+  <source>6/2</source>
+  <name>FIRST SOURCE WINS</name>
+ </properties>
+</layer-properties>

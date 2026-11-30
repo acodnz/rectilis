@@ -1,0 +1,3 @@
+# SHA-256 of the caravel_user_project GDS file used as a fixture, at efabless/caravel_user_project commit f534826abc72af4f9d467446b8b82c9471df68da.
+# Format: <sha256>  <path in repository>. Verified by scripts/fetch-fixtures.sh.
+e099509c8e7af92860ef41d09dcaacfaa4f80a914a104b673eaf0c63143672f7  gds/user_proj_example.gds

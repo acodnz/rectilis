@@ -1,0 +1,44 @@
+# fixture top view x1 y1 x2 y2 (dbu) binding items-the-query-must-return
+# Each box is square and 512 x 2^k dbu wide, so 512 px show 2^k dbu a pixel. `top` and `eighth` are derived from
+# the top cell's box by `views_follow_the_rule` in golden.rs. The other views are chosen by hand: `content` is
+# centred on the first placement (or on a shape) at a quarter of the top view's width, the views of `summary_blocks` and
+# `fine_lattice` that name items are far enough out for the index to answer with cell boxes, densities or coverage grids. `nonbinding` marks a view that cannot fail
+# (see `every_golden_can_fail`); it is still compared. scripts/regen-viewer-goldens.sh reads the first seven fields.
+boxes_layers TOP top -162 -312 862 712 binding -
+boxes_layers TOP eighth 286 136 414 264 nonbinding - blank=61.0%,flip=0.0%
+boxes_layers TOP content 222 72 478 328 binding -
+aref_grid TOP top -554 -734 1494 1314 nonbinding - blank=0.831%,flip=1.24%
+aref_grid TOP eighth 342 162 598 418 nonbinding - blank=0.0%,flip=0.0%
+aref_grid TOP content -108 -113 148 143 binding -
+aref_skewed TOP top -270 -422 754 602 nonbinding - blank=1.02%,flip=1.59%
+aref_skewed TOP eighth 178 26 306 154 nonbinding - blank=0.0%,flip=0.0%
+aref_skewed TOP content -108 -113 148 143 binding -
+sref_mag_angle TOP top -75 -502 949 522 nonbinding - blank=0.451%,flip=0.491%
+sref_mag_angle TOP eighth 373 -54 501 74 binding -
+sref_mag_angle TOP content 72 -118 328 138 binding -
+sref_orthogonal TOP top -182 -412 842 612 nonbinding - blank=0.916%,flip=0.916%
+sref_orthogonal TOP eighth 266 36 394 164 nonbinding - blank=0.0%,flip=0.0%
+sref_orthogonal TOP content -98 -98 158 158 binding -
+polygons_any_angle TOP top -254 -526 1794 1522 binding -
+polygons_any_angle TOP eighth 642 370 898 626 nonbinding - blank=0.793%,flip=1.59%
+polygons_any_angle TOP content -112 -212 912 812 binding -
+paths_round_and_diagonal TOP top -574 -629 1474 1419 nonbinding - blank=1.8%,flip=3.19%
+paths_round_and_diagonal TOP eighth 322 267 578 523 binding -
+paths_round_and_diagonal TOP content -62 -112 962 912 binding -
+big_polygon_multi_xy TOP top -12771 -32713 52765 32823 nonbinding - blank=0.238%,flip=0.0%
+big_polygon_multi_xy TOP eighth 15901 -4041 24093 4151 nonbinding - blank=1.37%,flip=0.391%
+big_polygon_multi_xy TOP content -48 -2048 4048 2048 binding -
+dense_tile TOP top -215 -223 809 801 nonbinding - blank=6.87%,flip=2.44%
+dense_tile TOP eighth 233 225 361 353 binding -
+dense_tile TOP content 44 34 556 546 binding -
+deep_hierarchy L00 top -133 -38 123 218 binding -
+deep_hierarchy L00 eighth -21 74 11 106 nonbinding - blank=0.0%,flip=0.0%
+deep_hierarchy L00 content -94 21 34 149 binding -
+summary_blocks TOP top -4096 -4394 12288 11990 binding cell_boxes,densities
+summary_blocks TOP eighth 3072 2774 5120 4822 binding -
+summary_blocks TOP content 0 0 8192 8192 binding -
+fine_lattice TOP top -764 -764 3332 3332 binding coverage_grids
+fine_lattice TOP eighth 1028 1028 1540 1540 binding -
+fine_lattice TOP content 372 372 628 628 binding -
+fine_lattice TOP grids -6908 -7592 9476 8792 binding coverage_grids
+fine_lattice TOP mixed -2812 -3396 5380 4796 binding coverage_grids,densities

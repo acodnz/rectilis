@@ -1,0 +1,211 @@
+name: CI
+
+on:
+  push:
+  pull_request:
+
+permissions:
+  contents: read
+
+env:
+  CARGO_TERM_COLOR: always
+  # The generated system on chip (FIXTURES.md) is not on a runner; its tests fail without it
+  # unless told to skip.
+  RECTILIS_SKIP_SOC: "1"
+
+jobs:
+  check:
+    name: check (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      # Installs the toolchain and components pinned in rust-toolchain.toml.
+      - name: Install pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo fmt --check
+      - run: cargo clippy --workspace --all-targets --all-features -- -D warnings
+      - run: cargo test --workspace --all-features
+      - run: cargo doc --workspace --all-features --no-deps
+        env:
+          RUSTDOCFLAGS: -D warnings
+      # Two targets with the same name write one directory, and the one documented last hides the
+      # other without any build saying so.
+      - name: Every documented target has a reference of its own
+        run: python3 scripts/check-api-docs.py
+      # The command line against the libraries, both ways. It builds nothing, and it sits in this
+      # job because the other half of that seam - Python against the C ABI - runs here too, inside
+      # the py-smoke step below.
+      - name: Every subcommand reaches the libraries, or says why not
+        run: python3 scripts/check-cli-parity.py
+      # The rewrite peak-RSS bound is ignored in debug (too slow), and the query depth limit
+      # differs between profiles. The Linux branch of that bound is only exercised here.
+      - name: Install cbindgen for the C header's freshness check
+        run: cargo install cbindgen --locked --version "^0.29"
+      - name: C ABI header, and the C and C++ smoke programs
+        run: scripts/capi-smoke.sh
+      - name: Python wheel and its tests
+        run: scripts/py-smoke.sh
+      - name: Index, query and CLI tests in release
+        run: cargo test --release --all-features -p rectilis-index -p rectilis-cli
+
+  viewer-gpu:
+    # Hosted macOS runners expose a Metal device, so the GPU tests are required to find one.
+    name: viewer on the GPU (macOS)
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      # `tests/view_render.rs` compares against the command line's own picture.
+      - run: cargo build -p rectilis-cli
+      - run: cargo test -p rectilis-viewer
+        env:
+          RECTILIS_REQUIRE_GPU: "1"
+
+  linux-gate:
+    # The same container the local gate uses: Vulkan through lavapipe, a GPU required.
+    name: linux gate (lavapipe)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - run: scripts/linux-gate.sh
+
+  windows:
+    name: windows
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      # Hosted Windows runners have no GPU adapter, so the GPU tests skip here; WARP is not asked
+      # for. The run on real hardware stays an owner action.
+      - run: cargo build -p rectilis-cli
+      - run: cargo test -p rectilis-viewer
+
+  windows-check:
+    name: windows cross-check
+    runs-on: macos-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned toolchain
+        run: rustup toolchain install && rustup target add x86_64-pc-windows-msvc
+      - uses: Swatinem/rust-cache@v2
+      - run: scripts/windows-check.sh
+
+  docs-site:
+    name: documentation site
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - run: cargo install mdbook --locked
+      # Builds the book and the reference and holds every relative link in the site to reaching
+      # something. Nothing is published: the site is written and thrown away with the runner.
+      - name: Build the documentation site
+        run: scripts/build-docs.sh
+
+  goldens-and-licences:
+    name: viewer goldens and licences
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Regenerate the viewer goldens and compare
+        run: |
+          fresh="$(mktemp -d)"
+          scripts/regen-viewer-goldens.sh "$fresh"
+          diff -r "$fresh" crates/rectilis-viewer/tests/golden --exclude=views.txt
+      - run: python3 scripts/check-licences.py
+
+  cli:
+    name: cli (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned toolchain
+        run: rustup toolchain install
+      - uses: Swatinem/rust-cache@v2
+      - name: Run every command on a generated fixture and check the exit codes
+        run: scripts/cli-smoke.sh
+
+  fuzz:
+    name: fuzz smoke
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+      - name: Install pinned toolchain
+        run: rustup toolchain install
+      - uses: dtolnay/rust-toolchain@v1
+        with:
+          toolchain: nightly
+      - uses: Swatinem/rust-cache@v2
+        with:
+          workspaces: |
+            .
+            fuzz
+      - run: cargo install cargo-fuzz --locked
+      - name: Clippy on the fuzz crate
+        working-directory: fuzz
+        run: cargo clippy --all-targets -- -D warnings
+      - name: Seed the library corpus
+        run: cargo run -p rectilis-fixtures --bin gen-fixtures -- fuzz/corpus/library --random 20
+      - name: Seed the oasis corpus
+        run: |
+          seed_dir="$(mktemp -d)"
+          trap 'rm -rf "$seed_dir"' EXIT
+          # --random only adds .gds libraries, so none are asked for.
+          cargo run -p rectilis-fixtures --bin gen-fixtures -- "$seed_dir" --random 0
+          mkdir -p fuzz/corpus/oasis
+          find "$seed_dir" -name '*.oas' -exec cp {} fuzz/corpus/oasis/ \;
+          cp fuzz/seeds/oasis/* fuzz/corpus/oasis/
+      - name: Seed the index_file corpus
+        run: scripts/seed-index-corpus.sh fuzz/corpus/index_file
+      - name: Seed the tile_stream corpus
+        run: |
+          mkdir -p fuzz/corpus/tile_stream
+          cp fuzz/seeds/tile_stream/* fuzz/corpus/tile_stream/
+      - name: Seed the oasis_stream corpus from the oasis corpus
+        run: |
+          mkdir -p fuzz/corpus/oasis_stream
+          cp fuzz/corpus/oasis/* fuzz/corpus/oasis_stream/
+      - name: Fuzz records for 60 s
+        working-directory: fuzz
+        run: cargo +nightly fuzz run records -- -max_total_time=60 -rss_limit_mb=2048
+      - name: Fuzz library for 60 s
+        working-directory: fuzz
+        run: cargo +nightly fuzz run library -- -max_total_time=60 -rss_limit_mb=2048
+      - name: Fuzz oasis for 60 s
+        working-directory: fuzz
+        run: cargo +nightly fuzz run oasis -- -max_total_time=60 -rss_limit_mb=2048
+      - name: Fuzz index_file for 60 s
+        working-directory: fuzz
+        run: cargo +nightly fuzz run index_file -- -max_total_time=60 -rss_limit_mb=2048
+      - name: Fuzz tile_stream for 60 s
+        working-directory: fuzz
+        run: cargo +nightly fuzz run tile_stream -- -max_total_time=60 -rss_limit_mb=2048
+      - name: Fuzz oasis_stream for 60 s
+        working-directory: fuzz
+        run: cargo +nightly fuzz run oasis_stream -- -max_total_time=60 -rss_limit_mb=2048
+      - name: Seed the skeleton corpus from the oasis and library corpora
+        run: |
+          mkdir -p fuzz/corpus/skeleton
+          cp fuzz/corpus/oasis/* fuzz/corpus/skeleton/
+          find fuzz/corpus/library -name '*.gds' -exec cp {} fuzz/corpus/skeleton/ \;
+      - name: Fuzz skeleton for 60 s
+        working-directory: fuzz
+        run: cargo +nightly fuzz run skeleton -- -max_total_time=60 -rss_limit_mb=2048
