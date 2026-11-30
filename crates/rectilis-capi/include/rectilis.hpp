@@ -92,7 +92,19 @@ namespace detail {
     throw Error(message, std::move(code), exit_code, std::move(limit));
 }
 
-inline void check(bool ok, rectilis_error *err) {
+/**
+ * Throws the error of a call that failed.
+ *
+ * `err` is taken by reference, not by value, because the usual caller is
+ * `check(rectilis_call(..., &err), err)` and C++ leaves the order of a call's arguments
+ * unspecified: taken by value, `err` may be copied before `rectilis_call` has written it. GCC on
+ * x86-64 does just that, so every failure there came out as `internal` "rectilis failed" instead
+ * of its own code and message, while Clang, and GCC on AArch64, happen to read it afterwards. By
+ * reference it is read here, after every argument, the call included, has been evaluated. `take`
+ * and `take_optional` are called the same way and take it the same way. `smoke.cpp` holds all
+ * three signatures to this, because only one compiler shows the difference.
+ */
+inline void check(bool ok, rectilis_error *const &err) {
     if (!ok) {
         raise(err);
     }
@@ -1476,8 +1488,12 @@ struct CellRow {
 
 namespace detail {
 
-/** A string this library handed out, taken and released; null with no error is none. */
-inline std::optional<std::string> take_optional(char *raw, rectilis_error *err) {
+/**
+ * A string this library handed out, taken and released; null with no error is none.
+ *
+ * `err` is by reference for the reason `check` gives: taken by value, a failure read as none.
+ */
+inline std::optional<std::string> take_optional(char *raw, rectilis_error *const &err) {
     if (raw == nullptr) {
         if (err != nullptr) {
             raise(err);
@@ -1489,8 +1505,11 @@ inline std::optional<std::string> take_optional(char *raw, rectilis_error *err) 
     return out;
 }
 
-/** A string this library handed out, taken and released; null is the failure in `err`. */
-inline std::string take(char *raw, rectilis_error *err) {
+/**
+ * A string this library handed out, taken and released; null is the failure in `err`, which is
+ * by reference for the reason `check` gives.
+ */
+inline std::string take(char *raw, rectilis_error *const &err) {
     if (raw == nullptr) {
         raise(err);
     }

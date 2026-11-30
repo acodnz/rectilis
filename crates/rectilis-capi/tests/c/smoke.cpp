@@ -8,9 +8,27 @@
 #include <cstdint>
 #include <cstdio>
 #include <functional>
+#include <optional>
 #include <string>
+#include <type_traits>
 #include <utility>
 #include <vector>
+
+// The wrapper calls `detail::check(rectilis_call(..., &err), err)`, and `take` and
+// `take_optional` the same way, whose arguments C++ may evaluate in any order. With `err` taken
+// by value, GCC on x86-64 copied it before the call wrote it: every failure there became
+// `internal` "rectilis failed", and an optional string's failure came back as no string. Clang,
+// and GCC on AArch64, read it afterwards, so the checks below of a failure's code caught it on
+// one platform only. Held here as types, which every compiler checks alike.
+static_assert(std::is_same_v<decltype(&rectilis::detail::check),
+                             void (*)(bool, rectilis_error *const &)>,
+              "detail::check must read the error after the call that writes it: by reference");
+static_assert(std::is_same_v<decltype(&rectilis::detail::take),
+                             std::string (*)(char *, rectilis_error *const &)>,
+              "detail::take must read the error after the call that writes it: by reference");
+static_assert(std::is_same_v<decltype(&rectilis::detail::take_optional),
+                             std::optional<std::string> (*)(char *, rectilis_error *const &)>,
+              "detail::take_optional must read the error after the call that writes it");
 
 int main(int argc, char **argv) {
     if (argc < 4) {
@@ -349,14 +367,17 @@ int main(int argc, char **argv) {
         // An empty list of layers is refused, as on every surface, and no value is every layer.
         rectilis::DiffOptions no_layers;
         no_layers.layers.emplace();
-        bool no_layers_refused = false;
+        // The code it came back with is printed when it is the wrong one: on GCC for x86-64 this
+        // was refused all along, as `internal`, and only the code said where to look.
+        std::string no_layers_code = "no error";
         try {
             (void)index.diff_oct(top, moved, top, nullptr, no_layers);
         } catch (const rectilis::Error &e) {
-            no_layers_refused = e.code() == "invalid_argument";
+            no_layers_code = e.code();
         }
-        if (!no_layers_refused) {
-            std::fprintf(stderr, "a comparison of an empty list of layers was not refused\n");
+        if (no_layers_code != "invalid_argument") {
+            std::fprintf(stderr, "a comparison of an empty list of layers was not refused (%s)\n",
+                         no_layers_code.c_str());
             return 1;
         }
         // `{}` and an empty vector are not the same thing: braces assigned to a `std::optional`
