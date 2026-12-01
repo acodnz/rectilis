@@ -60,7 +60,7 @@ for target in re.findall(r"\]\(([^)]*)\)", summary):
 cp docs/SUMMARY.md "$book/src/SUMMARY.md"
 
 # What the pages link to that is not a page: the licences a reader clicks through from the front
-# page and the pictures it shows (scripts/readme-media.sh), the JSON Schemas the format pages
+# page and the pictures it shows (scripts/readme-media.sh and scripts/readme-shots.sh), the JSON Schemas the format pages
 # publish, and the manifests of the fixtures that are fetched rather than committed. A link to anything else outside the site is caught by
 # scripts/check-doc-links.py below rather than left to a reader to find.
 cp LICENSE-MIT LICENSE-APACHE "$book/src/"
