@@ -236,13 +236,21 @@ fn reload_bumps_generation_and_drops_index() {
     let idx = index_path_of(dir.path());
     let mut doc = Document::open(&path, Some(&idx), &budget(), 2);
     let events = until(&mut doc, "the index", |d, _| d.state() == &DocState::Ready);
-    // The test's clone is the only one outside the events, which it lets go of.
-    let (old, old_generation) = indexed(&events).expect("an index source");
-    drop(events);
-    assert_eq!(Arc::strong_count(&old), 1);
+    // The test keeps only a weak handle: a strong one would keep the index, and with it the maps
+    // of the source and the index file, which Windows will not let anyone truncate or replace (the
+    // reload's own build publishes by renaming over the index). Once the events are let go of,
+    // nothing holds the index, the document included.
+    let (index, old_generation) = indexed(&events).expect("an index source");
+    let old = Arc::downgrade(&index);
+    drop((index, events));
+    assert_eq!(old.strong_count(), 0);
 
-    // Another source, so the reload has a build to do, and a lock that holds that build back.
+    // Another source, so the reload has a build to do, and a lock that holds that build back. The
+    // old file is renamed aside and the new one written in its place, as an editor that keeps a
+    // backup does: a thread of the first opening can still have the old file mapped for a moment
+    // after the index lands, and a mapped file can be renamed on Windows but not overwritten.
     let other = gds_case(dir.path(), "boxes_layers");
+    fs::rename(&path, path.with_extension("gds.bak")).unwrap();
     fs::copy(&other, &path).unwrap();
     let lock = IndexLock::acquire(&idx, || {}).unwrap();
     assert!(doc.reload(), "the first build had ended");
@@ -251,8 +259,8 @@ fn reload_bumps_generation_and_drops_index() {
         "the wait",
         |d, _| matches!(d.state(), DocState::Preview(s) if s.waiting_for_lock),
     );
-    // The new build has not published, and the old index is held by nobody but the test.
-    assert_eq!(Arc::strong_count(&old), 1);
+    // The new build has not published, and the old index is held by nobody.
+    assert_eq!(old.strong_count(), 0);
 
     drop(lock);
     let events = until(&mut doc, "the new index", |d, _| {
@@ -267,7 +275,8 @@ fn reload_bumps_generation_and_drops_index() {
         DocEvent::Source(s) => s.generation() > old_generation,
         _ => true,
     }));
-    assert!(!Arc::ptr_eq(&old, &new));
+    // The weak handle keeps the old allocation, so the new index cannot be at its address.
+    assert!(!std::ptr::eq(old.as_ptr(), Arc::as_ptr(&new)));
     drop((old, new, events));
     drop(doc);
 }
