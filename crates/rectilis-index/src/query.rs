@@ -90,12 +90,16 @@ const RASTER_MIN_RECORDS: u64 = 8;
 /// The walk recurses once per level; `QueryOptions::max_depth` is clamped to this so a large
 /// value cannot exhaust the native stack of a 2 MiB thread (what `std::thread::spawn` and the test
 /// harness give) in any mode, a raster build included (it takes whatever depth the outer walk has
-/// left, so one walk is never deeper than this). Measured on 2 MiB, the deepest chain each mode
-/// survived was, in release / debug: level of detail off 1,524 / 315, on with or without rasters
-/// 841 / 190 (a frame of the walk costs about 2.4 KiB / 10.8 KiB of the level of detail's);
-/// this is three quarters of the smaller of those. A caller with a bigger stack may not raise it,
-/// so `max_depth` above it is `DepthExceeded` where the hierarchy is deeper. The default
-/// `max_depth` of 64 is far inside it.
+/// left, so one walk is never deeper than this). Worked out from the stack each mode needed at
+/// two depths (aarch64, every feature on), the deepest chain each mode survives on 2 MiB is, in
+/// release / debug: level of detail off about 1,200 / 295, on with or without rasters 845 / 198
+/// (a level of the walk costs about 2.4 KiB / 9.8 KiB of the level of detail's); this is three
+/// quarters of the smaller of those. That holds only while the frames a level leaves on the
+/// stack stay small: what is worked out only to decide whether to go down a level is kept out of
+/// line (`descent`, `on_chain`, `block`, `boxed`, `rastered`), and with it inlined a level cost
+/// 3.7 KiB in release and 630 levels overflowed 2 MiB. A caller with a bigger stack may not
+/// raise it, so `max_depth` above it is `DepthExceeded` where the hierarchy is deeper. The
+/// default `max_depth` of 64 is far inside it.
 pub const MAX_WALK_DEPTH: u32 = if cfg!(debug_assertions) { 140 } else { 630 };
 
 /// What [`IndexError::BudgetExceeded`] names when a query passes [`QueryOptions::max_instances`].
@@ -3563,7 +3567,9 @@ impl<'a> Walker<'a> {
 
     /// Decodes block `k` of a cell within `block_bytes` and what `held_bytes` leaves of the blocks
     /// held, and holds it while [`each_instance`](Self::each_instance) walks it. Returns the instances and what
-    /// they are charged.
+    /// they are charged. Out of line so that the decode's locals are not in the frame of
+    /// `each_instance`, which every level of a walk leaves on the stack.
+    #[inline(never)]
     fn block(&mut self, id: CellId, k: u32) -> Res<(Vec<Instance>, u64)> {
         let mut bytes = 0u64;
         self.stats.blocks_inflated += 1;
@@ -3683,26 +3689,45 @@ impl<'a> Walker<'a> {
         }
         if q.min_feature > 0 && self.opts.lod_node_px > 0 && !self.above_copy() {
             self.visit_tree(id, rec, t, level, cr.as_ref(), er)?;
-        } else {
-            for k in self.leaf_blocks(id, rec, cr.as_ref())? {
-                let go = self.each_instance(id, k, &mut |w, inst| {
-                    w.instance(id, &inst, t, level, cr.as_ref())?;
-                    w.exact = er;
-                    Ok(!w.stopped)
-                })?;
-                if !go {
-                    return Ok(());
-                }
-            }
+        } else if !self.visit_blocks(id, rec, t, level, cr.as_ref(), er)? {
+            return Ok(());
         }
         self.chain.pop();
         self.exact = outer;
         Ok(())
     }
 
+    /// A cell's instances block by block, without the level of detail's tree. Returns `false`
+    /// when the walk stopped. Out of line, as [`visit_tree`](Self::visit_tree) is, so that each
+    /// keeps its locals out of [`visit`](Self::visit)'s frame when the other is the one walked.
+    #[inline(never)]
+    fn visit_blocks(
+        &mut self,
+        id: CellId,
+        rec: &CellRecord,
+        t: &Transform,
+        level: u32,
+        cr: Option<&Rect>,
+        er: Option<Rect>,
+    ) -> Res<bool> {
+        for k in self.leaf_blocks(id, rec, cr)? {
+            let go = self.each_instance(id, k, &mut |w, inst| {
+                w.instance(id, &inst, t, level, cr)?;
+                w.exact = er;
+                Ok(!w.stopped)
+            })?;
+            if !go {
+                return Ok(false);
+            }
+        }
+        Ok(true)
+    }
+
     /// A cell's instances by its R-tree: a node that is a few pixels across and inside the region
     /// is one summary, and only nodes bigger than that, or cut by the region, are walked down to
-    /// their blocks.
+    /// their blocks. Out of line, so that a walk without the level of detail does not carry its
+    /// locals in [`visit`](Self::visit)'s frame at every level.
+    #[inline(never)]
     fn visit_tree(
         &mut self,
         id: CellId,
@@ -3818,6 +3843,9 @@ impl<'a> Walker<'a> {
         Ok(())
     }
 
+    /// Inlined, with [`placed`](Self::placed), into the closures that hand it each instance, so
+    /// that a level of a walk leaves one frame on the stack for the three, not three.
+    #[inline(always)]
     fn instance(
         &mut self,
         parent: CellId,
@@ -3861,7 +3889,11 @@ impl<'a> Walker<'a> {
     }
 
     /// A placement of `parent` that is no step of the chain: its copies drawn, summarised or
-    /// walked as the level of detail has them.
+    /// walked as the level of detail has them. What this holds stays on the stack at every level
+    /// of a descent, so it is only the loop over the copies: what decides whether there is a
+    /// descent at all is in [`descent`](Self::descent), whose frame is gone before the walk goes
+    /// down.
+    #[inline(always)]
     fn placed(
         &mut self,
         parent: CellId,
@@ -3870,57 +3902,9 @@ impl<'a> Walker<'a> {
         level: u32,
         cr: Option<&Rect>,
     ) -> Res<()> {
-        let idx = self.idx;
-        let q = self.q;
-        let child = idx.cell_record(inst.child)?;
-        let (base, exp) = self.instance_boxes(parent, inst)?;
-        // Only the piece straight after another of the same repetition joins its box.
-        let carried = self.merge.take();
-        if cr.is_some_and(|cr| !exp.intersects(cr)) {
-            // It adds nothing, but the repetition's box reaches as far as it does.
-            if let Some(mut m) = carried
-                && inst.continues
-                && matches!(inst.rep, Some(Rep::Explicit(_)))
-                && m.child == inst.child
-                && m.placement == inst.placement
-                && let Some(out) = t.apply_rect(&exp)
-            {
-                m.hull = m.hull.union(&out);
-                self.merge = Some(m);
-            }
+        let Some(base) = self.descent(parent, inst, t, level, cr)? else {
             return Ok(());
-        }
-        let boundary = level >= q.depth;
-        let child_box = self.bbox(inst.child, child);
-        let has_geometry = child_box.is_some();
-        let reach = u128::from(self.opts.lod_instance_px.max(1)) * u128::from(q.min_feature);
-        let small = q.min_feature > 0
-            && t.apply_rect(&base)
-                .is_some_and(|b| u128::from(b.max_side()) < reach);
-        if !boundary && !has_geometry {
-            return Ok(());
-        }
-        if boundary || small {
-            let child_area = child_box.map_or(0, |r| r.area());
-            // The depth is the user's own choice, so it is the reason worth telling them: a zoom
-            // will not open this box, a key press will. A built index has no cycle to walk and
-            // nothing left unread, so the other two reasons belong to the skeleton alone.
-            let cut = if boundary { Cut::Depth } else { Cut::Detail };
-            return self.boxed(parent, inst, t, (&base, &exp), carried, cut, child_area);
-        }
-        let limit = self.opts.max_depth.min(MAX_WALK_DEPTH).min(self.cap);
-        if level + 1 > limit {
-            return Err(IndexError::DepthExceeded { limit });
-        }
-        if self.chain.contains(&inst.child) {
-            return Err(IndexError::CycleDetected(self.name_of(inst.child)));
-        }
-        if self.rastered(inst, t, level, cr, &base, limit)? {
-            return Ok(());
-        }
-        if self.descent_is_empty(inst.child, level)? {
-            return Ok(());
-        }
+        };
         let mut offsets =
             Offsets::new(&base, inst.rep.as_ref(), cr, self.budget()).with_cancel(self.ctx.cancel);
         let outer = self.on_path;
@@ -3940,6 +3924,72 @@ impl<'a> Walker<'a> {
         }
         self.on_path = outer;
         self.end_offsets(&offsets)
+    }
+
+    /// Whether the copies of `inst` are walked, with the box of one copy when they are; when they
+    /// are not, they have been left out, boxed or drawn from a raster here.
+    #[inline(never)]
+    fn descent(
+        &mut self,
+        parent: CellId,
+        inst: &Instance,
+        t: &Transform,
+        level: u32,
+        cr: Option<&Rect>,
+    ) -> Res<Option<Rect>> {
+        let idx = self.idx;
+        let q = self.q;
+        let child = idx.cell_record(inst.child)?;
+        let (base, exp) = self.instance_boxes(parent, inst)?;
+        // Only the piece straight after another of the same repetition joins its box.
+        let carried = self.merge.take();
+        if cr.is_some_and(|cr| !exp.intersects(cr)) {
+            // It adds nothing, but the repetition's box reaches as far as it does.
+            if let Some(mut m) = carried
+                && inst.continues
+                && matches!(inst.rep, Some(Rep::Explicit(_)))
+                && m.child == inst.child
+                && m.placement == inst.placement
+                && let Some(out) = t.apply_rect(&exp)
+            {
+                m.hull = m.hull.union(&out);
+                self.merge = Some(m);
+            }
+            return Ok(None);
+        }
+        let boundary = level >= q.depth;
+        let child_box = self.bbox(inst.child, child);
+        let has_geometry = child_box.is_some();
+        let reach = u128::from(self.opts.lod_instance_px.max(1)) * u128::from(q.min_feature);
+        let small = q.min_feature > 0
+            && t.apply_rect(&base)
+                .is_some_and(|b| u128::from(b.max_side()) < reach);
+        if !boundary && !has_geometry {
+            return Ok(None);
+        }
+        if boundary || small {
+            let child_area = child_box.map_or(0, |r| r.area());
+            // The depth is the user's own choice, so it is the reason worth telling them: a zoom
+            // will not open this box, a key press will. A built index has no cycle to walk and
+            // nothing left unread, so the other two reasons belong to the skeleton alone.
+            let cut = if boundary { Cut::Depth } else { Cut::Detail };
+            self.boxed(parent, inst, t, (&base, &exp), carried, cut, child_area)?;
+            return Ok(None);
+        }
+        let limit = self.opts.max_depth.min(MAX_WALK_DEPTH).min(self.cap);
+        if level + 1 > limit {
+            return Err(IndexError::DepthExceeded { limit });
+        }
+        if self.chain.contains(&inst.child) {
+            return Err(IndexError::CycleDetected(self.name_of(inst.child)));
+        }
+        if self.rastered(inst, t, level, cr, &base, limit)? {
+            return Ok(None);
+        }
+        if self.descent_is_empty(inst.child, level)? {
+            return Ok(None);
+        }
+        Ok(Some(base))
     }
 
     /// Whether walking down into `child`, placed in a cell at `level`, can deliver nothing: the
@@ -4140,6 +4190,10 @@ impl<'a> Walker<'a> {
     /// own, as the next step of the chain, unless it is the one looked into, which around it is
     /// left out. Inside it, only the copy is walked. The depth limit never cuts a step: the copy
     /// is walked down to past it, and the limit boxes the other copies and what is past it inside.
+    /// Out of line, as [`descent`](Self::descent) is: inlined, it made the frame of
+    /// [`instance`](Self::instance), which every level of every walk leaves on the stack, hold
+    /// its locals too.
+    #[inline(never)]
     #[allow(clippy::too_many_arguments)]
     fn on_chain(
         &mut self,
