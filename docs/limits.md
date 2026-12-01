@@ -38,8 +38,10 @@ scope these limits sit inside.
   process overwrites or truncates a layout in place while `rectilis` reads it, `rectilis` can be killed
   (SIGBUS on Linux and macOS). Write to a new name and rename it over the old one; that is safe,
   and the next run notices the new file.
-- **Windows.** `rename` over a file another process has mapped fails on Windows, so an index
-  or output that is open elsewhere cannot be replaced. Close the other reader first.
+- **Windows.** Windows refuses to truncate a file another process has mapped, or to rename over
+  it, so an index, output or layout that is open elsewhere cannot be replaced, in place or by
+  rename. That includes a layout the viewer has open ([viewer.md](viewer.md)). Close the other
+  reader first, or rename the open file aside, which Windows allows.
 - **What `clip` and `filter` drop.** Properties carry over on every element, cell and file
   they copy, but not all of them: GDSII has no place for a cell's or the file's properties, nor
   for an element property other than a numbered attribute (`S_GDS_PROPERTY`); the file's standard

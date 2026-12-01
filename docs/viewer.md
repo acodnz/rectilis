@@ -255,6 +255,18 @@ Vulkan through Mesa's software driver (`scripts/linux-gate.sh`; aarch64 only on 
 machine). Windows: type-checks and lints for the target (`scripts/windows-check.sh`, nothing
 linked); not yet built or run.
 
+**Saving over an open layout on Windows.** The index reads a cell too big to tile from the layout
+itself, so the viewer keeps the layout mapped for as long as it shows it. Windows refuses to
+truncate or replace a file that is mapped: another program that saves over the open layout, in
+place or by writing a new file and renaming it over the old one, fails ("The requested operation
+cannot be performed on a file with a user-mapped section open", or "Access is denied"). Renaming
+the open layout aside is allowed. To change a layout the viewer has open, save it under a new
+name and open that, rename the open file aside first (as an editor that keeps a backup does),
+or close it in the viewer before saving. After a rename aside the banner offers a reload, which
+opens the new file. On macOS and Linux a save that writes a new file and renames it over the old
+one works while the viewer has it open; a save in place is not safe there either
+([limits.md](limits.md)).
+
 The viewer's measured rows, and each M3 gate stated as met or not met, are kept in the owner's
 notes outside this repository; [bench/README.md](../bench/README.md) says how `bench/view.sh`
 produces them, and how `--record DIR` writes a headless run's frames as PNGs with their times
