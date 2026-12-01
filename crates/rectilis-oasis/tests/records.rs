@@ -222,6 +222,44 @@ fn validation_signature_may_cover_the_magic_string() {
     }
 }
 
+/// The signature is kept up as the file is read rather than taken over the whole file at END, so
+/// it is checked here over a file of many steps of the running signature: a change far from both
+/// ends is still caught under either scheme and either extent.
+#[test]
+fn validation_covers_a_long_file() {
+    let records: Vec<u8> = (0..40_000)
+        .flat_map(|i| cellname(&format!("C{i:06}")))
+        .collect();
+    for scheme in [Scheme::Crc32, Scheme::Checksum32] {
+        let crc = matches!(scheme, Scheme::Crc32);
+        let ok = file(&records, scheme);
+        assert!(ok.len() > 300 << 10);
+        let mut from_magic = ok.clone();
+        let n = ok.len();
+        let covered = &from_magic[..n - 4];
+        let sig = if crc {
+            crc32fast::hash(covered)
+        } else {
+            covered
+                .iter()
+                .fold(0u32, |a, &b| a.wrapping_add(u32::from(b)))
+        };
+        from_magic[n - 4..].copy_from_slice(&sig.to_le_bytes());
+        for good in [ok, from_magic] {
+            assert_eq!(drain(&good, opts()).unwrap().len(), 40_000);
+            // One digit of a name in the middle, so the file still parses.
+            let mut bad = good;
+            let at = bad.len() / 2;
+            let at = at + bad[at..].iter().position(|&b| b == b'C').unwrap() + 3;
+            bad[at] = if bad[at] == b'9' { b'0' } else { bad[at] + 1 };
+            assert!(
+                matches!(drain(&bad, opts()), Err(OasisError::Validation { .. })),
+                "crc {crc}"
+            );
+        }
+    }
+}
+
 #[test]
 fn unknown_validation_scheme_is_error() {
     let mut body = start("1.0", 1000, Some(&[(0, 0); 6]));

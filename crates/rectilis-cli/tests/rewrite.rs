@@ -640,9 +640,13 @@ fn peak_rss_is_bounded() {
     let (_, report) = rewrite(dir.path(), &input, &[]);
     let peak = report["peak_rss_bytes"].as_u64().expect("peak RSS");
     if cfg!(target_os = "linux") {
-        // Linux counts the mapped input only as it is touched and released, so the peak itself
-        // stays under 128 MiB for a 64 MiB input.
-        assert!(peak < 128 << 20, "peak RSS {peak} for {size} input");
+        // Linux drops released pages of the mapping from the resident set, so the input is
+        // resident only between two releases (up to 32 MiB) and the peak stays under the size of
+        // the input: 40 MiB on a 65 MiB input. Reading the input again at END for its CRC brought
+        // every page back (73 MiB). The peak is `VmHWM`, so the memory of this test process,
+        // which the child's `ru_maxrss` included, is not counted (over 170 MiB with the other tests
+        // running beside it).
+        assert!(peak < 64 << 20, "peak RSS {peak} for {size} input");
     } else {
         // Weaker: macOS keeps clean pages of a mapping resident after `MADV_DONTNEED`, so the
         // peak grows with the input and can only be bounded as input plus 128 MiB.

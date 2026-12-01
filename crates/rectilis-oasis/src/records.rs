@@ -37,6 +37,9 @@ const MAX_RATIO: u64 = 1032;
 const RATIO_SLACK: u64 = 64;
 /// Starting size of the inflate window of a CBLOCK, at most.
 const INITIAL_WINDOW: u64 = 1 << 20;
+/// How far the file may be read ahead of the running signature (§14.4) before it is brought up
+/// to date.
+const SIGN_STEP: usize = 64 << 10;
 
 /// Limits and switches for reading.
 #[derive(Clone, Copy, Debug)]
@@ -277,6 +280,41 @@ pub struct RecordReader<'a> {
     awaiting_element: bool,
     /// A CBLOCK record (§35) has been opened.
     cblock_seen: bool,
+    /// The validation signature (§14.4) of the bytes from START up to `signed`, kept up as the
+    /// file is read, so that END does not read the whole file again: a reader over a mapped file
+    /// whose consumed pages are released would otherwise fault every page back in at END.
+    signature: Signature,
+    signed: usize,
+}
+
+/// Both validation signatures (§14.4) of a run of bytes, since START does not say which scheme
+/// END will name.
+#[derive(Clone, Default)]
+struct Signature {
+    crc: crc32fast::Hasher,
+    sum: u32,
+}
+
+impl Signature {
+    fn update(&mut self, bytes: &[u8]) {
+        self.crc.update(bytes);
+        self.sum = bytes
+            .iter()
+            .fold(self.sum, |sum, &b| sum.wrapping_add(u32::from(b)));
+    }
+
+    /// The scheme's signature (1 CRC-32, 2 checksum-32) of these bytes, and of the magic bytes
+    /// followed by them.
+    fn finish(&self, scheme: u64) -> (u32, u32) {
+        let mut from_magic = Signature::default();
+        from_magic.update(MAGIC);
+        from_magic.crc.combine(&self.crc);
+        if scheme == 1 {
+            (self.crc.clone().finalize(), from_magic.crc.finalize())
+        } else {
+            (self.sum, from_magic.sum.wrapping_add(self.sum))
+        }
+    }
 }
 
 impl<'a> RecordReader<'a> {
@@ -375,6 +413,21 @@ impl<'a> RecordReader<'a> {
             end_start: 0,
             awaiting_element: false,
             cblock_seen: false,
+            signature: Signature::default(),
+            signed: MAGIC.len(),
+        }
+    }
+
+    /// Brings the running signature up to the read position once it is [`SIGN_STEP`] behind,
+    /// or all the way when `upto` is given.
+    fn sign(&mut self, upto: Option<usize>) {
+        if !(self.verify && self.check_end) {
+            return;
+        }
+        let end = upto.unwrap_or(self.pos);
+        if end > self.signed && (upto.is_some() || end - self.signed >= SIGN_STEP) {
+            self.signature.update(&self.data[self.signed..end]);
+            self.signed = end;
         }
     }
 
@@ -582,6 +635,9 @@ impl<'a> RecordReader<'a> {
             return Ok(None);
         }
         loop {
+            if self.inner.is_none() {
+                self.sign(None);
+            }
             if self.cursor().is_empty() {
                 if self.inner.is_none() {
                     return Err(OasisError::Truncated {
@@ -682,19 +738,11 @@ impl<'a> RecordReader<'a> {
             // at the first byte of the file instead (the draft's sample program in A1-1 also
             // reads the whole file), so that extent is accepted too. The reported `actual` is
             // the one for the extent the draft text names.
-            let signature_of = |covered: &[u8]| {
-                if scheme == 1 {
-                    crc32fast::hash(covered)
-                } else {
-                    covered
-                        .iter()
-                        .fold(0u32, |sum, &b| sum.wrapping_add(u32::from(b)))
-                }
-            };
             let expected =
                 u32::from_le_bytes([signature[0], signature[1], signature[2], signature[3]]);
-            let actual = signature_of(&self.data[MAGIC.len()..signed_len]);
-            if expected != actual && expected != signature_of(&self.data[..signed_len]) {
+            self.sign(Some(signed_len));
+            let (actual, from_magic) = self.signature.finish(scheme);
+            if expected != actual && expected != from_magic {
                 return Err(OasisError::Validation { expected, actual });
             }
         }
