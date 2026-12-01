@@ -1002,6 +1002,98 @@ fn skewed_huge_grid_in_a_small_window_is_bounded() {
     assert_eq!(brute(&window), want.len() as u64);
 }
 
+/// `TOP` holds a label on 9/0 and places `BLOCK` 20 x 20 times; `BLOCK` holds a label on 9/0 and
+/// places `LEAF`, a plate on 1/0, 10 x 10 times: 400 blocks and 40,000 leaves.
+fn labelled_blocks() -> Built {
+    let grid = |n: u32, step: i64| Repetition::Grid {
+        cols: u64::from(n),
+        rows: u64::from(n),
+        col_step: pt(step, 0),
+        row_step: pt(0, step),
+    };
+    let label = |s: &str, at: Point| {
+        Element::Text(rectilis_oasis::Text {
+            string: NameRef::Name(s.into()),
+            layer: 9,
+            texttype: 0,
+            at,
+            repetition: None,
+            properties: vec![],
+        })
+    };
+    let lib = oasis_library(vec![
+        oasis_cell(
+            "TOP",
+            vec![
+                label("CHIP", pt(-500, -500)),
+                oasis_place("BLOCK", pt(0, 0), Some(grid(20, 10_000))),
+            ],
+        ),
+        oasis_cell(
+            "BLOCK",
+            vec![
+                label("BLK", pt(50, 50)),
+                oasis_place("LEAF", pt(0, 0), Some(grid(10, 100))),
+            ],
+        ),
+        oasis_cell("LEAF", vec![oasis_rect(0, 0, 50, 50)]),
+    ]);
+    build_bytes(&oasis_bytes(&lib, true), false)
+}
+
+/// A query of a few layers walks only the cells that hold them and their ancestors: the copies
+/// of a cell with nothing on those layers anywhere under it are not walked, so asking for the
+/// labels a design keeps in its blocks does not visit every leaf (it once visited all 40,000
+/// here, and every copy of every standard cell of a large design). The answer is the one a query
+/// of every layer gives, and a depth cut below such a cell still boxes it.
+#[test]
+fn a_layer_query_leaves_out_what_holds_none_of_its_layers() {
+    let b = labelled_blocks();
+    let top = b.idx.cell_by_name("TOP").unwrap();
+    let only = |layer: u64| LayerFilter::Only(vec![LayerKey { layer, datatype: 0 }]);
+
+    let labels = Query {
+        layers: only(9),
+        ..Query::flat(top)
+    };
+    let (out, stats) = run_default(&b.idx, &labels);
+    assert_eq!(out.texts.len(), 401);
+    assert!(out.shapes.is_empty());
+    assert_eq!(stats.instances_visited, 400, "only the blocks are walked");
+    let (all, all_stats) = run_default(&b.idx, &Query::flat(top));
+    assert_eq!(all_stats.instances_visited, 40_400);
+    assert_eq!(out.texts, all.texts);
+
+    // Nothing holds 5/0: nothing is walked.
+    let none = Query {
+        layers: only(5),
+        ..Query::flat(top)
+    };
+    let (out, stats) = run_default(&b.idx, &none);
+    assert_eq!(out.events, 0);
+    assert_eq!(stats.instances_visited, 0);
+
+    // The leaves hold 1/0: every one is walked, as before.
+    let plates = Query {
+        layers: only(1),
+        ..Query::flat(top)
+    };
+    let (out, stats) = run_default(&b.idx, &plates);
+    assert_eq!(out.shapes.values().flatten().count(), 40_000);
+    assert_eq!(stats.instances_visited, 40_400);
+
+    // Cut below the blocks, the leaves are boxed whatever the layers.
+    let cut = |layers| Query {
+        layers,
+        depth: 1,
+        ..Query::flat(top)
+    };
+    let (out, _) = run_default(&b.idx, &cut(only(5)));
+    let (want, _) = run_default(&b.idx, &cut(LayerFilter::All));
+    assert_eq!(out.boxes.len(), 400);
+    assert_eq!(out.boxes, want.boxes);
+}
+
 #[test]
 fn lod_counts_are_exact_for_an_axis_aligned_window() {
     let b = huge_grid_index(pt(1_000, 0), pt(0, 1_000), true);

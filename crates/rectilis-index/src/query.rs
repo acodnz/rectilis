@@ -2419,6 +2419,10 @@ struct Walker<'a> {
     /// How many steps of the chain have had their copy found: a step names one copy, so once it
     /// is found a copy standing on it, or a placement like it in every way, is not that step.
     named: usize,
+    /// For a query of only some layers, whether a cell or anything under it holds a shape or a
+    /// text the query delivers, worked out from the stored counts once per cell
+    /// ([`holds_wanted`](Self::holds_wanted)).
+    wanted: HashMap<CellId, bool>,
 }
 
 impl<'a> Walker<'a> {
@@ -3914,6 +3918,9 @@ impl<'a> Walker<'a> {
         if self.rastered(inst, t, level, cr, &base, limit)? {
             return Ok(());
         }
+        if self.descent_is_empty(inst.child, level)? {
+            return Ok(());
+        }
         let mut offsets =
             Offsets::new(&base, inst.rep.as_ref(), cr, self.budget()).with_cancel(self.ctx.cancel);
         let outer = self.on_path;
@@ -3933,6 +3940,79 @@ impl<'a> Walker<'a> {
         }
         self.on_path = outer;
         self.end_offsets(&offsets)
+    }
+
+    /// Whether walking down into `child`, placed in a cell at `level`, can deliver nothing: the
+    /// query keeps only some layers, nothing under `child` is on them, and nothing under it is
+    /// boxed instead of walked (no depth limit reached below it, no level of detail). The
+    /// copies of such a placement are not walked, so a query for the few layers a design keeps
+    /// near its top (its labels, say) reads the cells that hold them and not every placement of
+    /// every cell below; without this a flat query over the whole depth visits every copy of
+    /// every cell and decodes each one's instance blocks again on every visit.
+    fn descent_is_empty(&mut self, child: CellId, level: u32) -> Res<bool> {
+        if self.q.min_feature > 0 || !matches!(self.q.layers, LayerFilter::Only(_)) {
+            return Ok(false);
+        }
+        let below = self.idx.cell(child)?.depth_below;
+        if below > 0 && level.saturating_add(below) >= self.q.depth {
+            return Ok(false);
+        }
+        Ok(!self.holds_wanted(child)?)
+    }
+
+    /// Whether `id` or a cell under it holds a shape or a text on a layer the query delivers, by
+    /// the stored layer and child counts: no block is read. Remembered for the walk, so each cell
+    /// is worked out once; the cells are taken children first by an explicit stack, and a child
+    /// not shallower than its parent is `Corrupt`, so the walk ends.
+    fn holds_wanted(&mut self, id: CellId) -> Res<bool> {
+        if let Some(&known) = self.wanted.get(&id) {
+            return Ok(known);
+        }
+        let (idx, q) = (self.idx, self.q);
+        let own = |c: CellId| -> Res<bool> {
+            Ok(idx
+                .layer_counts(c)?
+                .iter()
+                .any(|e| (q.texts || !e.text) && q.layers.allows(e.key)))
+        };
+        let mut stack = vec![(id, false)];
+        while let Some((c, children_done)) = stack.pop() {
+            if self.wanted.contains_key(&c) {
+                continue;
+            }
+            let info = idx.cell(c)?;
+            if info.ghost {
+                self.wanted.insert(c, false);
+                continue;
+            }
+            let children = idx.child_counts(c)?;
+            if children_done {
+                let any = children
+                    .iter()
+                    .any(|(k, _)| self.wanted.get(k) == Some(&true));
+                self.wanted.insert(c, any);
+                continue;
+            }
+            if own(c)? {
+                self.wanted.insert(c, true);
+                continue;
+            }
+            stack.push((c, true));
+            for (k, _) in children {
+                if self.wanted.contains_key(&k) {
+                    continue;
+                }
+                let child = idx.cell(k)?;
+                if !child.ghost && child.depth_below >= info.depth_below {
+                    return Err(IndexError::Corrupt {
+                        what: "child counts disagree with the cell depths",
+                        offset: 0,
+                    });
+                }
+                stack.push((k, false));
+            }
+        }
+        Ok(self.wanted.get(&id) == Some(&true))
     }
 
     /// The copies of `inst` as one box (or a piece of the box of a repetition cut up), cut at the
@@ -4323,6 +4403,7 @@ impl<'a> Walker<'a> {
             cap: room,
             on_path: None,
             named: 0,
+            wanted: HashMap::new(),
         };
         let result = sub
             .visit(child, &Transform::IDENTITY, 0)
@@ -4598,6 +4679,7 @@ impl Index {
                 .filter(|s| s.parent == q.top)
                 .map(|_| 0),
             named: 0,
+            wanted: HashMap::new(),
         };
         let result = w.run();
         let stats = w.stats;
