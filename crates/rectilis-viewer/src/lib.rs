@@ -26,6 +26,9 @@ pub mod camera;
 pub mod difference;
 pub mod document;
 pub mod gpu;
+// The recorder of a headless benchmark run (`--record`): hidden for the reason `bench` is.
+#[doc(hidden)]
+pub mod record;
 pub mod scene;
 pub mod scheduler;
 pub mod source;

@@ -287,6 +287,158 @@ fn bench_runs_on_small_fixture() {
     }
 }
 
+/// Decodes a recorded frame: its size and its RGB bytes.
+fn read_png(path: &Path) -> ([u32; 2], Vec<u8>) {
+    let decoder = png::Decoder::new(std::io::BufReader::new(fs::File::open(path).unwrap()));
+    let mut reader = decoder.read_info().unwrap();
+    let mut buf = vec![0; reader.output_buffer_size().unwrap()];
+    let info = reader.next_frame(&mut buf).unwrap();
+    assert_eq!(info.color_type, png::ColorType::Rgb, "{}", path.display());
+    buf.truncate(info.buffer_size());
+    ([info.width, info.height], buf)
+}
+
+/// `--record` writes each frame that drew something new, and only those, as a PNG of the whole
+/// window, with a manifest that puts every picture at its frame and its time; the last picture
+/// holds the settled view the report read back.
+#[test]
+fn bench_records_the_frames_that_changed() {
+    let dir = scratch();
+    let file = small_file(dir.path());
+    let script = dir.path().join("script.json");
+    fs::write(
+        &script,
+        r#"{"steps": [
+            {"fit": {}},
+            {"wait_ready": {}},
+            {"settle": {}},
+            {"wait": {"seconds": 0.3}},
+            {"zoom": {"factor": 4, "frames": 6}},
+            {"settle": {}},
+            {"wait": {"seconds": 0.3}}
+        ]}"#,
+    )
+    .unwrap();
+    let json = dir.path().join("out.json");
+    let rec = dir.path().join("frames");
+    let out = Command::new(env!("CARGO_BIN_EXE_rectilis-view"))
+        .arg("--bench")
+        .arg(&script)
+        .arg("--json")
+        .arg(&json)
+        .arg("--record")
+        .arg(&rec)
+        .args(["--size", "320x200", "--threads", "2"])
+        .arg("--index")
+        .arg(dir.path().join("small.rctidx"))
+        .arg(&file)
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&out.stderr);
+    if out.status.code() == Some(NO_ADAPTER) {
+        assert!(
+            std::env::var("RECTILIS_REQUIRE_GPU").as_deref() != Ok("1"),
+            "RECTILIS_REQUIRE_GPU=1 and no GPU adapter was found: {stderr}"
+        );
+        eprintln!("skipped: no wgpu adapter");
+        return;
+    }
+    assert!(out.status.success(), "{:?}: {stderr}", out.status);
+    let r: serde_json::Value = serde_json::from_slice(&fs::read(&json).unwrap()).unwrap();
+    assert_eq!(r["ok"], true, "{r}");
+    let m: serde_json::Value =
+        serde_json::from_slice(&fs::read(rec.join("frames.json")).unwrap()).unwrap();
+    assert_eq!(m["size"], serde_json::json!([320, 200]));
+    let frames = m["frames"].as_array().unwrap();
+
+    // Every frame drawn is seen, the report's count; the 0.6 s of waiting on a settled view
+    // (about 36 frames) draws nothing new, so far fewer are written.
+    let drawn = m["frames_drawn"].as_u64().unwrap();
+    assert_eq!(drawn, r["frames"].as_u64().unwrap(), "{m}");
+    assert!(frames.len() >= 3, "{m}");
+    assert!(
+        (frames.len() as u64) + 30 <= drawn,
+        "{} of {drawn}",
+        frames.len()
+    );
+    let record = &r["record"];
+    assert_eq!(record["frames_drawn"].as_u64(), Some(drawn));
+    assert_eq!(record["frames_written"].as_u64(), Some(frames.len() as u64));
+    assert_eq!(record["readback_ms"]["count"].as_u64(), Some(drawn));
+    assert!(record["error"].is_null(), "{record}");
+
+    // The folder holds the pictures the manifest names and nothing else, in order of frame and
+    // time, each the whole window and each unlike the one before it.
+    let mut names: Vec<String> = fs::read_dir(&rec)
+        .unwrap()
+        .map(|e| e.unwrap().file_name().to_string_lossy().into_owned())
+        .filter(|n| n != "frames.json")
+        .collect();
+    names.sort();
+    let listed: Vec<&str> = frames.iter().map(|f| f["file"].as_str().unwrap()).collect();
+    assert_eq!(names, listed);
+    let mut before: Option<Vec<u8>> = None;
+    for w in frames.windows(2) {
+        assert!(w[0]["frame"].as_u64() < w[1]["frame"].as_u64(), "{w:?}");
+        assert!(number(&w[0], "ms") < number(&w[1], "ms"), "{w:?}");
+    }
+    assert!(number(&frames[0], "ms") >= 0.0);
+    assert!(frames.last().unwrap()["frame"].as_u64() < Some(drawn));
+    for f in frames {
+        let (size, rgb) = read_png(&rec.join(f["file"].as_str().unwrap()));
+        assert_eq!(size, [320, 200]);
+        if let Some(b) = &before {
+            assert_ne!(b, &rgb, "{} is the picture before it again", f["file"]);
+        }
+        before = Some(rgb);
+    }
+
+    // The last picture is the settled view: at least the layout pixels the report read back
+    // from the canvas differ from the canvas's background.
+    let last = before.unwrap();
+    let bg = rectilis_viewer::app::BACKGROUND;
+    let not_bg = last.as_chunks::<3>().0.iter().filter(|p| **p != bg).count() as u64;
+    let drawn_px = r["nonblank_px"]
+        .as_array()
+        .unwrap()
+        .last()
+        .unwrap()
+        .as_u64()
+        .unwrap();
+    assert!(drawn_px > 0);
+    assert!(
+        not_bg >= drawn_px,
+        "{not_bg} pixels drawn, {drawn_px} read back"
+    );
+
+    // A folder that already holds something is refused before the run, and so is a window.
+    let again = Command::new(env!("CARGO_BIN_EXE_rectilis-view"))
+        .arg("--bench")
+        .arg(&script)
+        .arg("--json")
+        .arg(dir.path().join("again.json"))
+        .arg("--record")
+        .arg(&rec)
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(again.status.code(), Some(1), "{again:?}");
+    assert!(!dir.path().join("again.json").exists());
+    let window = Command::new(env!("CARGO_BIN_EXE_rectilis-view"))
+        .arg("--bench")
+        .arg(&script)
+        .arg("--json")
+        .arg(dir.path().join("again.json"))
+        .arg("--bench-window")
+        .arg("--record")
+        .arg(dir.path().join("new"))
+        .arg(&file)
+        .output()
+        .unwrap();
+    assert_eq!(window.status.code(), Some(1), "{window:?}");
+    assert!(!dir.path().join("new").exists());
+}
+
 #[test]
 fn bench_refuses_a_bad_script() {
     let dir = scratch();

@@ -257,4 +257,5 @@ linked); not yet built or run.
 
 The viewer's measured rows, and each M3 gate stated as met or not met, are kept in the owner's
 notes outside this repository; [bench/README.md](../bench/README.md) says how `bench/view.sh`
-produces them.
+produces them, and how `--record DIR` writes a headless run's frames as PNGs with their times
+(what the README's animations are made from).

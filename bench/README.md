@@ -270,7 +270,7 @@ cargo build --release -p rectilis-cli                            # for `rectilis
 bench/view.sh "$LARGE/hier-10g-bbox.oas"                       # --budget BYTES, --repeat N, --machine "text"
 ```
 
-`rectilis-view --bench SCRIPT --json OUT [--size WxH] [--memory-budget B] [--index PATH] FILE` plays a
+`rectilis-view --bench SCRIPT --json OUT [--size WxH] [--memory-budget B] [--index PATH] [--record DIR] FILE` plays a
 script on the real window: the `Document`, the tile scheduler, the renderer and egui around them.
 Headless (the default) it draws offscreen at 60 frames a second, one point to a pixel, 1600 x 1000 unless
 `--size` says otherwise; `--bench-window` plays the same script in a real eframe window. The JSON holds
@@ -328,6 +328,27 @@ What the fields mean (all times in milliseconds, the timeline from the open):
 | `callback_frames`, `nonblank_px` | canvas callbacks that ran, and the non-background pixels of settled views read back |
 | `surface_skipped`, `surface_skipped_warmup` | window: frames the system gave no surface to present to, and those of them while the window opened; one after that, or no interval counted, makes the run's `ok` false |
 | `trace` | with `--bench-trace` (the cold and close runs): every frame that drew something different from the one before |
+
+**Recording a run (`--record DIR`).** Headless, `--record DIR` also writes the run as pictures:
+after each frame the whole window (menus, panels and canvas, as drawn) is read back, and a frame
+that differs from the one before it is written to `DIR` as a PNG (`000000.png`, `000001.png`, ...).
+`DIR/frames.json` gives each picture its `frame` (the run's frame, counting from 0) and `ms`, the
+end of that frame's GPU work on the report's timeline (from the open), with `size` and
+`frames_drawn`; a frame that drew nothing new is counted but not written, so the pictures held for
+the time to the next `ms` rebuild the run at the speed it ran (`scripts/readme-anim.sh` does
+this). `DIR` must be new or empty, and `--record` cannot be given with `--bench-window`; both
+are refused before the run (exit 1). A recording that cannot be finished (a picture or the
+manifest that cannot be written) exits 3 after the report is written.
+
+What recording does to the figures. The readback is taken after a frame's own timings, so
+`frame_ms` and `gpu_ms` leave it out, and the PNGs are encoded on three threads of their own. It
+still costs time on the clock: each frame waits for its copy (about 1 to 3 ms at 1280 x 800 on an
+M-series laptop, `record.readback_ms` in the report), a frame whose work and readback pass 1/60 s
+runs late, so a move over N frames can take longer than N/60 s, and every wall-clock figure
+(the timeline, settles) includes the readbacks of the frames it spans. The encoders compete with
+the tile workers for cores, and a frame waits when 24 pictures are already queued
+(`record.wait_ms`). So a recorded run is a picture of the run, not a measurement: take timings
+from a run without `--record`.
 
 **Window runs need an unlocked screen.** eframe asks for the canvas's work before it asks the system
 for the window's surface, and when there is none (the window occluded, the screen locked) it drops the

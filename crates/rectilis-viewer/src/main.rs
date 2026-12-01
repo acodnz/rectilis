@@ -73,6 +73,15 @@ struct Args {
     /// Keep a trace of every frame that drew something new in the benchmark's JSON.
     #[arg(long, requires = "bench")]
     bench_trace: bool,
+    /// Record the headless benchmark: every frame that drew something new, as a PNG in DIR (new or
+    /// empty), with `frames.json` giving each its time (see `bench/README.md`).
+    #[arg(
+        long,
+        value_name = "DIR",
+        requires = "bench",
+        conflicts_with = "bench_window"
+    )]
+    record: Option<PathBuf>,
     /// The benchmark's time limit, in seconds.
     #[arg(long, value_name = "SECONDS", default_value_t = 6 * 3600, requires = "bench")]
     bench_timeout: u64,
@@ -177,12 +186,18 @@ fn bench(args: &Args, viewer: ViewerArgs, script: &Path, json: &Path) -> ExitCod
     if !file.is_file() {
         return fail(ErrorCode::Io, format!("no such file: {}", file.display()));
     }
+    if let Some(dir) = &args.record
+        && let Err(why) = rectilis_viewer::record::prepare_dir(dir)
+    {
+        return fail(ErrorCode::InvalidArgument, format!("--record: {why}"));
+    }
     let opts = BenchOptions {
         script,
         file,
         size: args.size.unwrap_or(DEFAULT_SIZE),
         timeout: Duration::from_secs(args.bench_timeout),
         trace: args.bench_trace,
+        record: args.record.clone(),
         viewer,
     };
     let run = if args.bench_window {
@@ -194,6 +209,7 @@ fn bench(args: &Args, viewer: ViewerArgs, script: &Path, json: &Path) -> ExitCod
         Ok(report) => report,
         Err(e @ RunError::NoAdapter(_)) => return fail(ErrorCode::NoGpuAdapter, e),
         Err(e @ RunError::Window(_)) => return fail(ErrorCode::NoWindow, e),
+        Err(e @ RunError::Record(_)) => return fail(ErrorCode::Io, e),
     };
     let text = match serde_json::to_string_pretty(&report) {
         Ok(text) => text,
@@ -204,6 +220,9 @@ fn bench(args: &Args, viewer: ViewerArgs, script: &Path, json: &Path) -> ExitCod
             ErrorCode::Io,
             format!("cannot write {}: {e}", json.display()),
         );
+    }
+    if let Some(e) = report.record.as_ref().and_then(|r| r.error.as_deref()) {
+        return fail(ErrorCode::Io, format!("the recording is not whole: {e}"));
     }
     if report.ok {
         ExitCode::SUCCESS

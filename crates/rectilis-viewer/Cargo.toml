@@ -26,6 +26,8 @@ rectilis-index = { path = "../rectilis-index", features = ["json", "results"] }
 rectilis-heap = { path = "../rectilis-heap", optional = true }
 clap.workspace = true
 lyon_tessellation.workspace = true
+# PNG frames of a recorded benchmark run (`--record`).
+png.workspace = true
 roxmltree.workspace = true
 serde.workspace = true
 serde_json.workspace = true
@@ -37,5 +39,4 @@ eframe.workspace = true
 [dev-dependencies]
 egui_kittest.workspace = true
 tempfile.workspace = true
-png.workspace = true
 rectilis-fixtures = { path = "../rectilis-fixtures" }

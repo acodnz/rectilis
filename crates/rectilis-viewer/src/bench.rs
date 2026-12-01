@@ -59,6 +59,7 @@ use crate::app::{BACKGROUND, EGUI_SAMPLES, ViewerApp, ViewerArgs};
 use crate::document::DocState;
 use crate::gpu::block_on;
 use crate::gpu::offscreen::read_rgba;
+use crate::record::{RecordSummary, Recorder};
 use crate::scheduler::SchedStats;
 use crate::source::DataSource;
 use crate::tilekey::level_for_scale;
@@ -608,6 +609,9 @@ pub struct Report {
     /// With `--bench-trace`: every frame that drew something different from the frame before.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub trace: Option<Vec<TraceRow>>,
+    /// With `--record`: what the recording wrote and what it cost (`crate::record`).
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub record: Option<RecordSummary>,
 }
 
 /// A frame whose CPU work passed 16.7 ms.
@@ -1701,6 +1705,9 @@ pub struct BenchOptions {
     pub timeout: Duration,
     /// Keep a trace of the frames in the report.
     pub trace: bool,
+    /// Headless: record every frame that changed as a PNG into this folder, with a manifest
+    /// (`crate::record`). The folder must be new or empty ([`crate::record::prepare_dir`]).
+    pub record: Option<PathBuf>,
     pub viewer: ViewerArgs,
 }
 
@@ -1711,6 +1718,8 @@ pub enum RunError {
     NoAdapter(String),
     /// The window could not be opened.
     Window(String),
+    /// The recording could not be started.
+    Record(String),
 }
 
 impl std::fmt::Display for RunError {
@@ -1718,6 +1727,7 @@ impl std::fmt::Display for RunError {
         match self {
             RunError::NoAdapter(e) => write!(f, "no GPU adapter: {e}"),
             RunError::Window(e) => write!(f, "could not open the window: {e}"),
+            RunError::Record(e) => write!(f, "cannot record: {e}"),
         }
     }
 }
@@ -1834,9 +1844,18 @@ pub fn run_headless(opts: &BenchOptions) -> Result<Report, RunError> {
         sample_count: 1,
         dimension: wgpu::TextureDimension::D2,
         format: rs.target_format,
-        usage: wgpu::TextureUsages::RENDER_ATTACHMENT,
+        // The recorder reads the window back; without it the target is never copied.
+        usage: if opts.record.is_some() {
+            wgpu::TextureUsages::RENDER_ATTACHMENT | wgpu::TextureUsages::COPY_SRC
+        } else {
+            wgpu::TextureUsages::RENDER_ATTACHMENT
+        },
         view_formats: &[],
     });
+    let mut recorder = match &opts.record {
+        Some(dir) => Some(Recorder::new(dir, [w, h], rs.target_format).map_err(RunError::Record)?),
+        None => None,
+    };
     let view = target.create_view(&wgpu::TextureViewDescriptor::default());
     let screen = ScreenDescriptor {
         size_in_pixels: [w, h],
@@ -1922,11 +1941,22 @@ pub fn run_headless(opts: &BenchOptions) -> Result<Report, RunError> {
             presented: true,
             ended,
         });
+        // After the frame's timings are taken, so `frame_ms` and `gpu_ms` leave it out; see
+        // `crate::record` for what it does to the clock.
+        if let Some(rec) = recorder.as_mut() {
+            rec.frame(ms_between(start, ended), || {
+                read_rgba(&rs.device, &rs.queue, &target, [w, h])
+            });
+        }
         if let Some(rest) = FRAME.checked_sub(frame_start.elapsed()) {
             std::thread::sleep(rest);
         }
     }
-    Ok(driver.finish("headless", &opts.file, opts.size, ppp, adapter))
+    let mut report = driver.finish("headless", &opts.file, opts.size, ppp, adapter);
+    if let Some(rec) = recorder {
+        report.record = Some(rec.finish());
+    }
+    Ok(report)
 }
 
 /// The window of a windowed run.
