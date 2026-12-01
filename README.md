@@ -5,11 +5,19 @@ measure, check, compare and transform layouts from the command line, Rust, Pytho
 is never loaded whole into memory: a 10 GB strict OASIS file with cell bounding boxes opens in the
 viewer with its outline drawn in 44 ms.
 
-![One layout at three scales, each drawn by rectilis render: the whole 40.6 mm die, 1.5 mm of its core, and 20 µm of standard cells](docs/media/hero.png)
+<p align="center"><img src="docs/media/zoom.webp" width="960" alt="The viewer zooming from the whole die of a 10.7 GB layout down to standard cells"></p>
 
-One file at three scales: a 1 GiB system on chip that this repository generates (`gen-soc`, from a
-seeded random generator, no real design in it), drawn by `rectilis render` as the whole die,
-1.5 mm of its core and 20 µm of standard cells.
+The desktop viewer on a 10.7 GB OASIS file that this repository generates (`gen-soc`, from a seeded
+random generator, no real design in it), indexed, zooming from the whole die to 8 µm of standard
+cells. Real speed: every frame is one the viewer drew, recorded headless with `rectilis-view
+--record`, and the time in the bar is read from that recording.
+
+| 44 ms | under 340 MiB | 0.6 to 2.0 s |
+| :---: | :---: | :---: |
+| to the first outline of a 10.7 GB file, opened cold | peak live heap while viewing it, with a 2 GiB budget | to the whole die complete, opened warm |
+
+Those are headless viewer runs on two synthetic 10 GB files on one ten-thread laptop;
+[Measured](#measured) below has the table, the conditions and what is not met.
 
 - **View** - a GPU desktop viewer with hierarchy navigation, layer styles, select and inspect, go to,
   text labels, bookmarks, and a second layout overlaid with the difference drawn in place.
@@ -27,19 +35,59 @@ seeded random generator, no real design in it), drawn by `rectilis render` as th
   [C and C++](docs/c-api.md); a command line with JSON output and [one table of exit
   codes](docs/errors.md); and [recorded sessions](docs/replay.md) that replay to the same bytes.
 
-![Zooming from the whole die to standard cells, each frame one render from the index](docs/media/zoom.gif)
+## In pictures
 
-The same file from the whole die down to a window 8 µm across, a scale of about 8,000 to one. Each
-of the 48 frames is its own run of `rectilis render` on the file's index: nothing is loaded before
-it and nothing is kept between runs. This shows how far down one index reaches, not how fast it
-does so - the viewer cannot yet record its own frames, and the speed is in the table below.
+Every picture here is the engine's own output on generated layouts, rebuilt by
+`scripts/readme-media.sh`, `scripts/readme-shots.sh` and `scripts/readme-anim.sh`. Nothing is drawn
+by hand or retouched.
 
-| 44 ms | under 340 MiB | 0.6 to 2.0 s |
-| :---: | :---: | :---: |
-| to the first outline of a 10.7 GB file, opened cold | peak live heap while viewing it, with a 2 GiB budget | to the whole die complete, opened warm |
+**Compare.** Two revisions of a generated layout. The second leaves out every placement of one
+standard cell, and the difference is drawn in place over the first: a whole logic block on the
+left, 45 µm of it on the right.
 
-Those are headless viewer runs on two synthetic 10 GB files on one ten-thread laptop;
-[Measured](#measured) below has the table, the conditions and what is not met.
+![Two revisions of a layout with the difference drawn in orange over the first](docs/media/compare.webp)
+
+**Derive layers from Python.** The script below, run on one row of standard cells: transistor
+gates and source and drain derived with booleans, and the source and drain that no contact lands on
+picked out by contact. Every shape drawn is a ring the engine returned. The layout is synthetic,
+which is why one whole strip has no contacts.
+
+```python
+import rectilis
+
+layout = rectilis.Index("soc-64m.oas")
+top = layout.top_cell()
+window = (448300, 9940340, 454740, 9943060)  # one row of standard cells, in nm
+
+diff = layout.merged(top, 1, 0, region=window)
+poly = layout.merged(top, 2, 0, region=window)
+contact = layout.merged(top, 3, 0, region=window)
+
+gate = poly.intersected(diff)                      # a transistor wherever poly crosses diffusion
+source_drain = diff.without(poly)                  # what is left of the diffusion
+floating = source_drain.not_interacting(contact)   # pieces of it no contact lands on
+
+for name, region in [("gate", gate), ("source_drain", source_drain), ("floating", floating)]:
+    print(name, len(region.components()), "pieces,", region.area, "nm2")
+```
+
+![Diffusion, poly and contact, and the gate, source and drain and floating regions derived from them](docs/media/gates.png)
+
+**Check.** A 140 nm spacing rule checked on one metal layer of the same layout. Each finding is the
+gap itself, outlined in red over the render.
+
+<p align="center"><img src="docs/media/check.png" width="468" alt="Metal 2 with spacing findings outlined in red"></p>
+
+**Open without waiting.** The 10.7 GB file opened cold, with no index: the die outline first, then
+the cell grid, then real shapes in standard cells, before the index is built. Grey boxes are cells
+not yet decoded.
+
+<p align="center"><img src="docs/media/open.webp" width="960" alt="A cold open of a 10.7 GB layout with no index"></p>
+
+**Scale.** One 1 GiB generated system on chip drawn by `rectilis render` as the whole 40.6 mm die,
+1.5 mm of its core and 20 µm of standard cells.
+
+![One layout at three scales, each drawn by rectilis render: the whole 40.6 mm die, 1.5 mm of its core, and 20 µm of standard cells](docs/media/hero.png)
 
 ## Quickstart
 

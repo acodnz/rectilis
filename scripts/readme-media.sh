@@ -4,8 +4,7 @@
 # Regenerates the pictures the README shows, in docs/media/, from a layout this repository draws
 # itself: the system on chip `gen-soc` writes from a seeded random generator, with no seed design
 # (FIXTURES.md, "Generated deep hierarchy"). Every picture is `rectilis render` output. Nothing
-# is drawn by hand or retouched; the panels of the hero are put side by side, and the frames of
-# the zoom are put in sequence, and that is all.
+# is drawn by hand or retouched; the panels of the hero are put side by side, and that is all.
 #
 #   scripts/readme-media.sh [SOC.oas]
 #
@@ -14,12 +13,11 @@
 # (seed 1, about 70 s) into target/readme-media, the work folder. Its index is wherever
 # `rectilis` keeps it (beside the file, or $RECTILIS_INDEX_DIR).
 #
-# Needs: a Rust toolchain, python3, ImageMagick (`magick`) and ffmpeg.
+# Needs: a Rust toolchain, python3 and ImageMagick (`magick`).
 #
 # Writes:
 #   docs/media/hero.png   three renders side by side: the whole die, a part of the core, standard cells
-#   docs/media/zoom.gif   the whole die down to standard cells, one render a frame
-# and prints each frame's window and the time its render took. Those times are this machine's at
+# and prints each panel's window and the time its render took. Those times are this machine's at
 # the moment of the run, which is why no picture carries one: the README's timings are in its
 # measured table, taken under stated conditions.
 set -euo pipefail
@@ -43,7 +41,7 @@ fi
 "$BIN/rectilis" --quiet index "$SOC" >/dev/null
 
 python3 -u - "$BIN/rectilis" "$SOC" "$WORK" "$OUT" <<'PY'
-import json, math, shutil, subprocess, sys
+import json, subprocess, sys
 from pathlib import Path
 
 rectilis, soc = sys.argv[1], sys.argv[2]
@@ -84,39 +82,6 @@ for i, (box, what) in enumerate(hero):
 subprocess.run(["magick", *(str(panels / f"{i}.png") for i in range(3)),
                 "-background", f"#{BG}", "-splice", "12x0", "+append", "-chop", "12x0",
                 "-strip", str(out / "hero.png")], check=True)
-
-# The zoom: each window a constant factor smaller than the one before, 16:10, from one that holds
-# the whole die to one 8 um across, its middle sliding from the die's middle to the point above.
-frames = work / "frames"
-shutil.rmtree(frames, ignore_errors=True)
-frames.mkdir()
-W, H, N = 480, 300, 48
-w0, w1 = die * 1.6, 8_000.0
-mx, my = (x1 + x2) / 2, (y1 + y2) / 2
-times = []
-for i in range(N):
-    t = i / (N - 1)
-    w = w0 * (w1 / w0) ** t
-    k = 1 - w / w0  # how far the middle has moved towards the point
-    fx, fy = mx + (cx - mx) * k, my + (cy - my) * k
-    h = w * H / W
-    ms = render((fx - w / 2, fy - h / 2, fx + w / 2, fy + h / 2), frames / f"{i:03}.png", W)
-    times.append(ms)
-    print(f"frame {i:02}: {w / 1000:12.1f} um across, {ms} ms")
-print(f"zoom: {N} frames, render time {min(times)} to {max(times)} ms, median "
-      f"{sorted(times)[N // 2]} ms")
-
-# 8 frames a second, the first and last held for three quarters of a second: 7.5 s in all.
-seq = [0] * 6 + list(range(N)) + [N - 1] * 6
-listing = work / "frames.txt"
-listing.write_text("".join(f"file '{frames / f'{i:03}.png'}'\nduration {1 / 8:.6f}\n"
-                           for i in seq))
-subprocess.run(
-    ["ffmpeg", "-loglevel", "error", "-y", "-f", "concat", "-safe", "0", "-i", str(listing),
-     "-filter_complex",
-     "[0:v]split[a][b];[a]palettegen=max_colors=128:stats_mode=full[p];"
-     "[b][p]paletteuse=dither=none:diff_mode=rectangle",
-     "-loop", "0", str(out / "zoom.gif")], check=True)
 PY
 
 ls -l "$OUT"
